@@ -1,12 +1,28 @@
-# Translate MKV folders
+# Transcribe or translate MKV and audio
 
-Open **Translate → Translate MKV folders** in this fork. You can start with an empty editor. The queue reads embedded text subtitles and processes files one at a time. Your open subtitle and original MKV files stay in place.
+Open **Translate → Transcribe or translate MKV and audio** in this branch. The queue works with an empty editor and leaves your open subtitle and original media in place. The stable 1.0.0 downloads predate the speech features.
+
+## Transcribe audio files
+
+1. Select **Add audio files** to pick one or more recordings. **Add folder** also finds supported recordings and MKVs, with optional subfolders. Adding the same path twice creates one row.
+2. Choose **Transcribe only** for a transcript in the original language, or **Transcribe + translate** to get both languages. The first audio-only batch defaults to transcription. In mixed folders, **Translate subtitles** skips recordings.
+3. Choose **Source language** to match the speech and select a local engine and model. Group recordings by spoken language. The queue uses the first audio stream of each recording. The audio track override applies to MKVs only.
+4. For translation, select the target language and translation provider. Start with **Start queue** or **Download & start**. Transcription requires FFmpeg and a speech model. Audio-only queues skip MKVToolNix and hide the video output controls.
+
+Supported extensions include MP3, M4A, M4B, WAV, FLAC, AAC, OGG, Opus, WMA, AIF and AIFF. The installed FFmpeg must be able to decode the recording. Use unprotected files.
+
+For `Interview.m4a` in English, transcription writes two UTF-8 files beside the source under `English/Subtitles/`.
+
+- `Interview.m4a.en.srt` contains numbered, timed cues.
+- `Interview.m4a.en.txt` contains speech text with one cue per line.
+
+With Croatian translation enabled, `Croatian/Subtitles/` receives both the English pair and a Croatian pair ending in `.hr.srt` and `.hr.txt`. Keeping the audio extension distinguishes `Interview.mp3` from `Interview.m4a` and `Interview.mkv`. An existing target SRT skips that recording. A different TXT at an expected path is protected. Move any existing files you want to keep before regenerating.
 
 ## Transcribe MKVs without subtitles
 
 These tasks are available on the `feature/mkv-speech-to-text` branch. The existing 1.0.0 installer and ZIP predate this feature.
 
-1. Open **Translate → Translate MKV folders** and add a folder. A file with zero embedded subtitle tracks shows **No subtitles** and its audio languages. Hover over the row’s language list for audio numbers, track names and tags.
+1. Open **Translate → Transcribe or translate MKV and audio** and add a folder. A file with zero embedded subtitle tracks shows **No subtitles** and its audio languages. Hover over the row’s language list for audio numbers, track names and tags.
 2. Select **Transcribe only** for subtitles in the spoken language. Select **Transcribe + translate** to use an existing translation engine after speech recognition. The combined task can handle a folder containing both subtitled and unsubtitled videos. Files with any subtitle track, including image, forced or commentary tracks, never go through speech recognition. External sidecars and text burnt into the picture are outside this check.
 3. Choose **Local speech engine** and **Speech model**. Whisper on the CPU with multilingual **base** is a starting point. Windows also offers Whisper cuBLAS and Vulkan. Models marked **.en** are for English. Parakeet uses the multilingual TDT 0.6B v3 models in CrispASR. These engines have different language lists. **Download & start** uses Subtitle Edit’s download dialogs for missing components. Installed models can be reused. No separate Python installation is needed.
 4. Check **Source language** against the spoken audio. The list prioritizes languages found in the files. A language tag can be wrong. This is a fixed language choice for the queue, so group files by spoken language. **Auto · match language** looks for a matching dialogue track and allows a single untagged dialogue track. If the tags are wrong or there are several untagged tracks, select **Audio 1**, **Audio 2** or another position. This overrides tags across the queue. Audio numbers count only audio tracks, starting at one.

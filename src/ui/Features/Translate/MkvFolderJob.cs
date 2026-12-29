@@ -39,11 +39,13 @@ internal sealed record MkvSubtitleInfo(int Number, string? Tag, string Kind, str
 
 internal sealed record MkvInventory(string File, List<MkvSubtitleInfo> Tracks, string? Error = null)
 {
+    internal bool IsAudioFile => MkvFolderJob.IsAudioFile(File);
     internal List<MkvAudio> Audio { get; init; } = [];
     internal string Languages => Error != null ? "Unreadable" : Tracks.Count == 0 ? "No subtitles" :
         string.Join(", ", Tracks.Select(t => t.Label).Distinct().Order(StringComparer.CurrentCultureIgnoreCase));
 
-    internal string Details => Error ?? string.Join(Environment.NewLine, Tracks.Select(t =>
+    internal string Details => IsAudioFile ? "Uses the first audio stream. Select the spoken language above." :
+        Error ?? string.Join(Environment.NewLine, Tracks.Select(t =>
         $"#{t.Number}   {t.Language}   {t.Kind}   {t.Name}".Trim()).Concat(Audio.Select(a => a.Label)));
 }
 
@@ -126,6 +128,12 @@ internal static class MkvFolderJob
             .Select(dir => Path.Combine(dir, file)).FirstOrDefault(File.Exists);
     }
 
+    internal static readonly string[] AudioExtensions =
+        [".mp3", ".wav", ".flac", ".m4a", ".m4b", ".aac", ".ogg", ".opus", ".wma", ".aif", ".aiff"];
+
+    internal static bool IsAudioFile(string path) =>
+        AudioExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
     internal static IEnumerable<string> Enumerate(string folder, bool recursive, string outputFolder)
     {
         var options = new EnumerationOptions
@@ -135,7 +143,8 @@ internal static class MkvFolderJob
         };
         foreach (var file in Directory.EnumerateFiles(folder, "*", options))
         {
-            if (file.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) && !file.EndsWith(".partial.mkv", StringComparison.OrdinalIgnoreCase))
+            if (IsAudioFile(file) || (file.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) &&
+                !file.EndsWith(".partial.mkv", StringComparison.OrdinalIgnoreCase)))
             {
                 yield return file;
             }
@@ -174,6 +183,12 @@ internal static class MkvFolderJob
 
     internal static MkvInventory Inspect(string path)
     {
+        if (IsAudioFile(path))
+        {
+            // Let FFmpeg decode the first audio stream, even if the file also contains cover art.
+            return new(path, []) { Audio = [MkvAudio.Standalone] };
+        }
+
         try
         {
             using var file = new MatroskaFile(path);
@@ -244,13 +259,24 @@ internal static class MkvFolderJob
     internal static async Task<string> RunAsync(string path, MkvQueueSettings options, Translate translate,
         Action<MkvJobProgress> report, CancellationToken token)
     {
+        var standalone = IsAudioFile(path);
+        if (standalone)
+        {
+            if (options.Speech == null)
+            {
+                return "Skipped · choose a transcription task";
+            }
+            options = options with { MkvMerge = null, Ffmpeg = null };
+        }
+
         var source = new FileInfo(path);
         var size = source.Length;
         var modified = source.LastWriteTimeUtc;
         var folder = Path.Combine(source.DirectoryName!, options.Folder);
         var dest = Path.Combine(folder, source.Name);
         var subs = Path.Combine(folder, "Subtitles");
-        var stem = Path.GetFileNameWithoutExtension(path);
+        // Keep the extension for recordings so a matching video or a second audio format has its own output.
+        var stem = standalone ? source.Name : Path.GetFileNameWithoutExtension(path);
         var srt = Path.Combine(subs, $"{stem}.{options.Target}.srt");
         if (File.Exists(options.MkvMerge == null ? srt : dest))
         {
@@ -258,11 +284,12 @@ internal static class MkvFolderJob
         }
 
         token.ThrowIfCancellationRequested();
-        report(new("Reading tracks"));
-        List<MatroskaTrackInfo> tracks;
-        (int Track, Subtitle Subtitle)? selected;
-        using (var file = new MatroskaFile(path))
+        List<MatroskaTrackInfo> tracks = [];
+        (int Track, Subtitle Subtitle)? selected = null;
+        if (!standalone)
         {
+            report(new("Reading tracks"));
+            using var file = new MatroskaFile(path);
             if (!file.IsValid)
             {
                 throw new InvalidDataException("Invalid Matroska file.");
@@ -290,7 +317,7 @@ internal static class MkvFolderJob
             }
 
             var spoken = options.SelectedTag ?? options.Source;
-            var audio = MkvAudio.Select(MkvAudio.Read(tracks), spoken, speech.AudioNumber);
+            var audio = standalone ? MkvAudio.Standalone : MkvAudio.Select(MkvAudio.Read(tracks), spoken, speech.AudioNumber);
             if (audio == null)
             {
                 return "Skipped · no matching audio";
@@ -332,9 +359,9 @@ internal static class MkvFolderJob
         }
         if (transcriptCache != null && !options.TranscriptOnly)
         {
-            SaveSubtitle(Path.Combine(subs, $"{stem}.{options.SelectedTag ?? options.Source}.srt"), original);
+            SaveSubtitle(Path.Combine(subs, $"{stem}.{options.SelectedTag ?? options.Source}.srt"), original, standalone);
         }
-        SaveSubtitle(srt, translated);
+        SaveSubtitle(srt, translated, standalone);
         var count = translated.Paragraphs.Count;
 
         if (options.MkvMerge != null)
@@ -383,16 +410,31 @@ internal static class MkvFolderJob
         return "Completed";
     }
 
-    private static void SaveSubtitle(string srt, Subtitle translated)
+    private static void SaveSubtitle(string srt, Subtitle subtitle, bool includeTranscript)
     {
-        var srtText = new SubRip().ToText(translated, "");
-        if (!File.Exists(srt))
-        {
-            WriteAtomic(srt, srtText, false);
-        }
-        else if (File.ReadAllText(srt) != srtText)
+        var content = new SubRip().ToText(subtitle, "");
+        if (File.Exists(srt) && File.ReadAllText(srt) != content)
         {
             throw new IOException("A different SRT exists. Move it before retrying.");
+        }
+
+        // Publish the SRT last. It marks a completed standalone recording on subsequent runs.
+        if (includeTranscript)
+        {
+            var path = Path.ChangeExtension(srt, ".txt");
+            var text = string.Join(Environment.NewLine, subtitle.Paragraphs.Select(p => p.Text.ReplaceLineEndings(" ")));
+            if (!File.Exists(path))
+            {
+                WriteAtomic(path, text, false);
+            }
+            else if (File.ReadAllText(path) != text)
+            {
+                throw new IOException($"A different transcript exists. Move {Path.GetFileName(path)} before retrying.");
+            }
+        }
+        if (!File.Exists(srt))
+        {
+            WriteAtomic(srt, content, false);
         }
     }
 

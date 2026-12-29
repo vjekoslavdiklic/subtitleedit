@@ -364,4 +364,86 @@ public class MkvFolderTests : TestWithFreshSettings
             folder.Delete(true);
         }
     }
+
+    [Fact]
+    public async Task StandaloneAudioIsScannedWithoutMatroskaParsingAndNeverMuxed()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var nested = folder.CreateSubdirectory("recordings");
+            var mp3 = Path.Combine(folder.FullName, "Talk.mp3");
+            var m4a = Path.Combine(nested.FullName, "Talk.M4A");
+            foreach (var file in new[] { mp3, m4a, mp3 + ".part", m4a + ".txt" })
+            {
+                File.WriteAllText(file, "fixture");
+            }
+
+            Assert.Equal([mp3], MkvFolderJob.Enumerate(folder.FullName, false, "English"));
+            Assert.Equal([mp3, m4a], MkvFolderJob.Enumerate(folder.FullName, true, "English"));
+            var audio = MkvFolderJob.Inspect(m4a);
+            Assert.Null(audio.Error);
+            Assert.True(audio.IsAudioFile);
+            Assert.Equal(0, Assert.Single(audio.Audio).Index);
+            Assert.Empty(audio.Tracks);
+            Task<string> Run(MkvQueueSettings options) => MkvFolderJob.RunAsync(m4a, options,
+                (_, _, _, _) => throw new Exception("Unexpected translation"), _ => { }, CancellationToken.None);
+            Assert.StartsWith("Skipped", await Run(Settings));
+            var subtitles = nested.CreateSubdirectory(Path.Combine("English", "Subtitles"));
+            var srt = Path.Combine(subtitles.FullName, "Talk.M4A.en.srt");
+            File.WriteAllText(srt, "edited");
+            var settings = Settings with { Target = "en", MkvMerge = "unused", Speech = new("unused", "unused", "unused", false, 0) };
+            Assert.Equal("Skipped · output exists", await Run(settings));
+            Assert.Equal("edited", File.ReadAllText(srt));
+            Assert.Equal("fixture", File.ReadAllText(m4a));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AudioPickerAndFolderShareOneTranscriptionQueue()
+    {
+        var vm = new AutoTranslateViewModel(new WindowService(new NullServiceProvider()), new FolderHelper());
+        vm.Initialize(new Subtitle());
+        var window = new MkvFolderWindow(vm);
+        var folder = Directory.CreateTempSubdirectory();
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var mp3 = Path.Combine(folder.FullName, "Talk.mp3");
+            var m4a = Path.Combine(folder.FullName, "Talk.m4a");
+            File.WriteAllText(mp3, "fixture");
+            File.WriteAllText(m4a, "fixture");
+            await window.AddAudioFilesAsync([m4a, m4a]);
+            await window.ScanFolderAsync(folder.FullName, false);
+            ComboBox Picker(string name) => window.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == name);
+            Assert.Equal(1, Picker("QueueTask").SelectedIndex);
+            Assert.False(Picker("AudioStream").IsEnabled);
+            Assert.False(Picker("TargetLanguage").IsEnabled);
+            var language = Picker("SourceLanguage");
+            Assert.Null(language.SelectedItem);
+            language.SelectedItem = language.Items.Cast<object>().Single(o => o.ToString() == "English");
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var texts = window.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
+            Assert.Contains("MP3 audio", texts);
+            Assert.Contains("M4A audio", texts);
+            Assert.Contains("2 to transcribe · 0 to skip", texts);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<CheckBox>(),
+                c => c.IsVisible && c.Content?.ToString() == "Create MKV copies");
+            Picker("QueueTask").SelectedIndex = 2;
+            Assert.True(Picker("TargetLanguage").IsEnabled);
+            Assert.Equal("en", MkvFolderJob.Language(vm.SelectedSourceLanguage));
+        }
+        finally
+        {
+            window.Close();
+            folder.Delete(true);
+        }
+    }
 }

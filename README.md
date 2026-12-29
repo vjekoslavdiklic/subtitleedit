@@ -1,14 +1,16 @@
-﻿# Subtitle Edit · MKV transcription and translation
+﻿# Subtitle Edit · Audio and MKV transcription and translation
 
-**Speech-to-text preview** · This branch adds two tasks to **Translate → Translate MKV folders**. Build [this branch](docs/features/translate-mkv-folders.md#build-and-tools) to try them. The 1.0.0 downloads below contain the earlier translation queue only.
+**Speech-to-text preview** · Open **Translate → Transcribe or translate MKV and audio** to process recordings and videos together. Build [this branch](docs/features/translate-mkv-folders.md#build-and-tools) to try them. The 1.0.0 downloads below contain the earlier translation queue only.
 
-| Task | MKV without subtitles | MKV with subtitles |
-| --- | --- | --- |
-| Translate subtitles | Skip | Translate an eligible text track |
-| Transcribe only | Generate a timed SRT in the spoken language | Skip |
-| Transcribe + translate | Generate the source SRT, then translate it | Translate an eligible text track |
+| Task | Audio file | MKV without subtitles | MKV with subtitles |
+| --- | --- | --- | --- |
+| Translate subtitles | Skip | Skip | Translate an eligible text track |
+| Transcribe only | Save SRT and TXT | Generate a timed SRT in the spoken language | Skip |
+| Transcribe + translate | Save SRT and TXT in both languages | Generate the source SRT, then translate it | Translate an eligible text track |
 
-![Transcription-only queue using Whisper on the CPU with one English audio file and one already subtitled file](docs/screenshots/mkv-queue/transcribe.png)
+**MP3 and M4A** · Choose **Add audio files** or **Add folder**, select the spoken language and click **Start queue**. The first audio-only selection opens **Transcribe only**. A recording called `Interview.m4a` with spoken English produces `English/Subtitles/Interview.m4a.en.srt` and `English/Subtitles/Interview.m4a.en.txt`. [Audio guide and supported formats](docs/features/translate-mkv-folders.md#transcribe-audio-files)
+
+![Whisper queue with two M4A recordings and one MP3 ready for transcription](docs/screenshots/mkv-queue/audio-files.png)
 
 Select **Add folder**, choose a **Task** and confirm the **Source language** spoken in the video. Pick **Whisper** or **Parakeet** and a model. **Download & start** retrieves missing speech components. FFmpeg extracts audio locally. For transcription alone you can leave Ollama closed. For translations, choose a target language and any supported translation engine, including Local Qwen.
 

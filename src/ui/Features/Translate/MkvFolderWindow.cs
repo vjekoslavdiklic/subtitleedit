@@ -8,6 +8,8 @@ using Nikse.SubtitleEdit.UiLogic.Translate;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.Platform.Storage;
+using Nikse.SubtitleEdit.Logic.Media;
 using Nikse.SubtitleEdit.Logic;
 using Nikse.SubtitleEdit.Logic.Config;
 using Nikse.SubtitleEdit.UiLogic.Translate.LlamaCppAdvanced;
@@ -56,7 +58,7 @@ public sealed partial class MkvFolderWindow : Window
     public MkvFolderWindow(AutoTranslateViewModel vm)
     {
         UiUtil.InitializeWindow(this, GetType().Name);
-        Title = UiUtil.MakeWindowTitle("Translate MKV folders");
+        Title = UiUtil.MakeWindowTitle("Transcribe or translate MKV and audio");
         Width = 1140;
         Height = 760;
         MinWidth = 940;
@@ -80,7 +82,7 @@ public sealed partial class MkvFolderWindow : Window
         choices.Add(engineField, 0, 1);
         choices.Add(Field("Source language", _source), 0, 2);
         choices.Add(targetField, 0, 3);
-        var hint = new TextBlock { Text = "Create subtitles in the spoken language for files without subtitle tracks.",
+        var hint = new TextBlock { Text = "Create timed subtitles for audio and unsubtitled MKVs. Audio files also get plain text.",
             TextWrapping = TextWrapping.Wrap, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
         choices.Add(hint, 0, 3);
         _task.SelectionChanged += (_, _) =>
@@ -106,6 +108,8 @@ public sealed partial class MkvFolderWindow : Window
 
         var add = UiUtil.MakeButton(Se.Language.Tools.BatchConvert.AddFolderDotDotDot);
         add.Click += async (_, _) => await AddFolderAsync();
+        var addAudio = UiUtil.MakeButton("Add audio files…");
+        addAudio.Click += async (_, _) => await AddAudioAsync();
         var remove = UiUtil.MakeButton("Remove");
         remove.Click += (_, _) =>
         {
@@ -119,7 +123,7 @@ public sealed partial class MkvFolderWindow : Window
         var clear = UiUtil.MakeButton("Clear");
         clear.Click += (_, _) => { _list.Items.Clear(); UpdateAudioChoices(); RefreshSources(); };
         _mux.IsCheckedChanged += (_, _) => _verify.IsEnabled = _mux.IsChecked == true;
-        _settings.Children.Add(Row(add, remove, clear, _recursive));
+        _settings.Children.Add(Row(add, addAudio, remove, clear, _recursive));
         _settings.Children.Add(choices);
         _settings.Children.Add(BuildSpeechPanel(trackLabel));
         _settings.Children.Add(_details);
@@ -153,7 +157,7 @@ public sealed partial class MkvFolderWindow : Window
         footer.Add(_summary, 0, 0);
         footer.Add(Row(open, _start, _pause, close), 0, 1);
         var headers = new Grid { ColumnDefinitions = new ColumnDefinitions(Columns), ColumnSpacing = 10, Margin = new Thickness(18, 8, 24, 8) };
-        var labels = new[] { "File", "Subtitle languages", "Status", "Progress" };
+        var labels = new[] { "File", "Subtitles / audio", "Status", "Progress" };
         for (var i = 0; i < labels.Length; i++)
         {
             headers.Add(new TextBlock { Text = labels[i], FontWeight = FontWeight.SemiBold }, 0, i);
@@ -299,7 +303,8 @@ public sealed partial class MkvFolderWindow : Window
         }
         foreach (var entry in _list.Items.Cast<Entry>())
         {
-            var status = entry.Info.Error ?? (UseSpeech && entry.Info.Tracks.Count == 0 ? SpeechStatus(entry.Info, source) :
+            var status = entry.Info.Error ?? (entry.Info.IsAudioFile && !UseSpeech ? "Choose transcription" :
+                UseSpeech && entry.Info.Tracks.Count == 0 ? SpeechStatus(entry.Info, source) :
                 TranscriptOnly ? "Has subtitles · skip" :
                 Manual ? "Manual track" :
                 entry.Info.Tracks.Count == 0 ? "No subtitles" :
@@ -330,7 +335,8 @@ public sealed partial class MkvFolderWindow : Window
         {
             return;
         }
-        _summary.Text = _list.ItemCount == 0 ? "Add a folder to see available subtitle and audio languages." :
+        _summary.Text = _list.ItemCount == 0 ? "Add audio files or a folder of MKVs and recordings." :
+            !UseSpeech && !HasVideo ? "Select Transcribe only or Transcribe + translate to process audio files." :
             UseSpeech && source == null ? "Choose the spoken language. For multiple untagged tracks, select an audio number." :
             TranscriptOnly && speechCount == 0 ? "No subtitle-free files match this language and audio track." :
             TranscriptOnly ? $"{speechCount} to transcribe · {_list.ItemCount - speechCount} to skip" :
@@ -364,6 +370,10 @@ public sealed partial class MkvFolderWindow : Window
         }
         _output.Text = target == null ? (TranscriptOnly ? "Choose the spoken language" : "Choose a target language") :
             $"Output in “{MkvFolderJob.LanguageName(target)}” beside each source";
+        if (_list.Items.Cast<Entry>().Any(e => e.Info.IsAudioFile))
+        {
+            _output.Text += UseSpeech ? "   ·   Audio → SRT + TXT" : "   ·   Choose a transcription task to include audio";
+        }
         UpdateReady();
     }
 
@@ -374,6 +384,43 @@ public sealed partial class MkvFolderWindow : Window
         _start.IsEnabled = false;
         UpdateReady(false);
         _pause.IsEnabled = false;
+    }
+
+    private bool HasVideo => _list.Items.Cast<Entry>().Any(e => !e.Info.IsAudioFile);
+
+    private async Task AddAudioAsync()
+    {
+        SetBusy(true);
+        try
+        {
+            var files = await NativePickers.OpenFilePickerAsync(this, new FilePickerOpenOptions
+            {
+                Title = "Add audio files",
+                AllowMultiple = true,
+                FileTypeFilter = [new FilePickerFileType("Audio files")
+                {
+                    Patterns = MkvFolderJob.AudioExtensions.Select(ext => "*" + ext).ToArray()
+                }]
+            });
+            if (files.Count > 0)
+            {
+                await AddAudioFilesAsync(files.Select(f => f.Path.LocalPath));
+            }
+        }
+        catch (Exception ex)
+        {
+            _summary.Text = ex.Message;
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    internal Task AddAudioFilesAsync(IEnumerable<string> paths)
+    {
+        var audio = paths.Where(MkvFolderJob.IsAudioFile).ToArray();
+        return AddPathsAsync(audio);
     }
 
     private async Task AddFolderAsync()
@@ -403,21 +450,30 @@ public sealed partial class MkvFolderWindow : Window
     {
         _lastFolder = folder;
         var output = (TranscriptOnly ? (_source.SelectedItem as SourceChoice)?.Tag : MkvFolderJob.Language(_vm.SelectedTargetLanguage)) is { } code ? MkvFolderJob.LanguageName(code) : "";
+        await AddPathsAsync(MkvFolderJob.Enumerate(folder, recursive, output));
+    }
+
+    private async Task AddPathsAsync(IEnumerable<string> paths)
+    {
         var seen = _list.Items.Cast<Entry>().Select(e => e.File).ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         _summary.Text = "Reading subtitle and audio languages…";
-        var files = await Task.Run(() => MkvFolderJob.Enumerate(folder, recursive, output)
-            .Where(seen.Add).Order(StringComparer.OrdinalIgnoreCase).Select(MkvFolderJob.Inspect).ToList());
+        var files = await Task.Run(() => paths.Where(seen.Add).Order(StringComparer.OrdinalIgnoreCase).Select(MkvFolderJob.Inspect).ToList());
         foreach (var file in files)
         {
             _list.Items.Add(new Entry(file));
         }
         SetBusy(false);
-        UpdateAudioChoices();
-        RefreshSources();
         if (files.Count == 0)
         {
-            _summary.Text = "No new MKV files found in this folder.";
+            _summary.Text = "No new MKVs or supported audio files found.";
+            return;
         }
+        if (!HasVideo && !UseSpeech)
+        {
+            _task.SelectedIndex = 1;
+        }
+        UpdateAudioChoices();
+        RefreshSources();
     }
 
     private void Pause()
@@ -454,7 +510,7 @@ public sealed partial class MkvFolderWindow : Window
                     return;
                 }
             }
-            if (!await _vm.RunFoldersAsync(track, _mux.IsChecked == true, _verify.IsChecked == true, _resume.IsChecked == true,
+            if (!await _vm.RunFoldersAsync(track, HasVideo && _mux.IsChecked == true, _verify.IsChecked == true, _resume.IsChecked == true,
                     _instructions.Text?.Trim() ?? "", (settings, translate, token) =>
                         ProcessFilesAsync(settings with { Speech = speech, SelectedTag = Manual ? null : source.Tag },
                             translate, token), TranscriptOnly ? source.Tag : null))
@@ -571,7 +627,9 @@ public sealed partial class MkvFolderWindow : Window
                 TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, file);
             grid.Add(name, 0, 0);
-            var languages = new TextBlock { Text = info is { Error: null, Tracks.Count: 0 } ?
+            var languages = new TextBlock { Text = info.IsAudioFile ?
+                Path.GetExtension(file).TrimStart('.').ToUpperInvariant() + " audio" :
+                info is { Error: null, Tracks.Count: 0 } ?
                 info.Audio.Count == 0 ? "No subtitles or audio" :
                 "No subtitles · " + string.Join(", ", info.Audio.Select(a => a.Tag == null ? "Untagged audio" : MkvFolderJob.LanguageName(a.Tag) + " audio").Distinct())
                 : info.Languages, TextWrapping = TextWrapping.Wrap, Foreground = EditorChrome.DimTextBrush };

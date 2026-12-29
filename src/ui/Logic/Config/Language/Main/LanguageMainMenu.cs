@@ -138,7 +138,7 @@ public class LanguageMainMenu
     public string Translate { get; set; }
     public string AutoTranslate { get; set; }
     public string TranslateViaCopyPaste { get; set; }
-    public string TranslateMkvFolder { get; set; } = "Translate _MKV folders...";
+    public string TranslateMkvFolder { get; set; } = "Transcribe or translate _MKV and audio...";
 
     public string HelpTitle { get; set; }
     public string Help { get; set; }

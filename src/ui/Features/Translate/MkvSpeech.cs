@@ -15,6 +15,8 @@ namespace Nikse.SubtitleEdit.Features.Translate;
 // FFmpeg indexes audio streams separately, starting at zero. Track is the Matroska track number.
 internal sealed record MkvAudio(int Index, int Track, string? Tag, string Name, bool Default)
 {
+    internal static MkvAudio Standalone { get; } = new(0, 1, null, "", true);
+
     internal string Label => $"Audio {Index + 1} · #{Track} · {(Tag == null ? "Untagged" : MkvFolderJob.LanguageName(Tag))} {Name}".Trim();
 
     internal static List<MkvAudio> Read(IEnumerable<MatroskaTrackInfo> tracks) =>

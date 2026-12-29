@@ -35,7 +35,7 @@ public sealed partial class MkvFolderWindow
         panel.Add(Field("Speech model", _model), 0, 1);
         panel.Add(Field("Audio track", _audio), 0, 2);
         ToolTip.SetTip(_audio, "Auto matches the source language or a single untagged track. A numbered choice overrides language tags in every file.");
-        ToolTip.SetTip(_task, "Only MKVs without subtitle tracks are transcribed. Transcribe + translate also translates existing dialogue subtitles.");
+        ToolTip.SetTip(_task, "Transcribe recordings and MKVs without subtitle tracks. Transcribe + translate also translates existing dialogue subtitles.");
         var engines = new WhisperCppEngine().Backends.Select(e =>
             new SpeechChoice("Whisper · " + WhisperCppEngine.GetBackendDisplayName(e), e)).ToList();
         engines.Add(new SpeechChoice("Parakeet · CrispASR", new CrispAsrParakeet()));
@@ -69,14 +69,18 @@ public sealed partial class MkvFolderWindow
 
     private void UpdateAudioChoices()
     {
+        var audioOnly = _list.ItemCount > 0 && !HasVideo;
+        _mux.IsVisible = _verify.IsVisible = !audioOnly;
+        _audio.IsEnabled = !audioOnly;
         if (!UseSpeech)
         {
             return;
         }
         var previous = AudioNumber;
-        var count = _list.Items.Cast<Entry>().Where(e => e.Info.Tracks.Count == 0)
+        var count = _list.Items.Cast<Entry>().Where(e => !e.Info.IsAudioFile && e.Info.Tracks.Count == 0)
             .Select(e => e.Info.Audio.Count).DefaultIfEmpty().Max();
-        _audio.ItemsSource = Enumerable.Range(1, count).Select(i => $"Audio {i} (override)").Prepend("Auto · match language").ToList();
+        _audio.ItemsSource = Enumerable.Range(1, count).Select(i => $"Audio {i} (override)")
+            .Prepend(audioOnly ? "First audio stream" : "Auto · match language").ToList();
         _audio.SelectedIndex = previous <= count ? previous : 0;
     }
 
@@ -146,12 +150,15 @@ public sealed partial class MkvFolderWindow
         {
             return "Unsupported speech language";
         }
-        return MkvAudio.Select(info.Audio, source.Tag, AudioNumber) == null ? "Check audio track" : "Transcribe";
+        return HasMatchingAudio(info, source) ? "Transcribe" : "Check audio track";
     }
+
+    private bool HasMatchingAudio(MkvInventory info, SourceChoice source) =>
+        info.IsAudioFile || MkvAudio.Select(info.Audio, source.Tag, AudioNumber) != null;
 
     private int CountSpeech(SourceChoice source) => !_speechLanguages.Contains(source.Tag.Split('-')[0]) ? 0 :
         _list.Items.Cast<Entry>().Count(e => e.Info.Tracks.Count == 0 &&
-            MkvAudio.Select(e.Info.Audio, source.Tag, AudioNumber) != null);
+            HasMatchingAudio(e.Info, source));
 
     private bool SpeechInstalled() => _model.SelectedItem is SpeechToTextModelDisplay m &&
         m.Engine.IsEngineInstalled() && m.Engine.IsModelInstalled(m.Model);
