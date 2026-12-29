@@ -37,7 +37,7 @@ public class CrispAsrGpuTests : TestWithFreshSettings
         try
         {
             var result = CrispAsrDownloadHelper.PromptLinuxVariantAsync(owner, "MADLAD");
-            ClosePrompt(owner, answer);
+            await ClosePromptAsync(owner, answer);
             Assert.Equal(expected, await result);
         }
         finally
@@ -62,9 +62,9 @@ public class CrispAsrGpuTests : TestWithFreshSettings
             var result = windows
                 ? CrispAsrDownloadHelper.PromptWindowsVariantAsync(owner, "MADLAD")
                 : CrispAsrDownloadHelper.PromptLinuxVariantAsync(owner, "MADLAD");
-            ClosePrompt(owner, MessageBoxResult.Custom3);
+            await ClosePromptAsync(owner, MessageBoxResult.Custom3);
             await Task.Yield();
-            ClosePrompt(owner, answer);
+            await ClosePromptAsync(owner, answer);
             Assert.Equal(expected, await result);
         }
         finally
@@ -84,9 +84,9 @@ public class CrispAsrGpuTests : TestWithFreshSettings
         try
         {
             var result = CrispAsrDownloadHelper.PromptWindowsVariantAsync(owner, "MADLAD");
-            ClosePrompt(owner, MessageBoxResult.Custom1);
+            await ClosePromptAsync(owner, MessageBoxResult.Custom1);
             await Task.Yield();
-            ClosePrompt(owner, answer);
+            await ClosePromptAsync(owner, answer);
             Assert.Equal(expected, await result);
         }
         finally
@@ -103,11 +103,11 @@ public class CrispAsrGpuTests : TestWithFreshSettings
         try
         {
             var result = CrispAsrDownloadHelper.PromptWindowsVariantAsync(owner, "MADLAD");
-            ClosePrompt(owner, MessageBoxResult.Custom2);
+            await ClosePromptAsync(owner, MessageBoxResult.Custom2);
             if (!VulkanHelper.IsInstalled())
             {
                 await Task.Yield();
-                ClosePrompt(owner, MessageBoxResult.Yes);
+                await ClosePromptAsync(owner, MessageBoxResult.Yes);
             }
 
             Assert.Equal("vulkan", await result);
@@ -126,7 +126,7 @@ public class CrispAsrGpuTests : TestWithFreshSettings
         try
         {
             var result = CrispAsrDownloadHelper.PromptWindowsVariantAsync(owner, "MADLAD");
-            ClosePrompt(owner, MessageBoxResult.Cancel);
+            await ClosePromptAsync(owner, MessageBoxResult.Cancel);
             Assert.Null(await result);
         }
         finally
@@ -151,7 +151,7 @@ public class CrispAsrGpuTests : TestWithFreshSettings
         {
             // No download services are registered: reaching the download dialog would fail.
             var result = CrispAsrTranslateDownloadHelper.UpdateEngineAsync(owner, new WindowService(provider), askForBuild: true);
-            ClosePrompt(owner, MessageBoxResult.Cancel);
+            await ClosePromptAsync(owner, MessageBoxResult.Cancel);
             Assert.False(await result);
         }
         finally
@@ -183,21 +183,21 @@ public class CrispAsrGpuTests : TestWithFreshSettings
         try
         {
             var result = CrispAsrTranslateDownloadHelper.UpdateEngineAsync(owner, new WindowService(provider), askForBuild: true);
-            ClosePrompt(owner, answer);
+            await ClosePromptAsync(owner, answer);
             if (answer == MessageBoxResult.Custom3)
             {
                 await Task.Yield();
-                ClosePrompt(owner, expected == "cuda13" ? MessageBoxResult.Custom2 : MessageBoxResult.Custom1);
+                await ClosePromptAsync(owner, expected == "cuda13" ? MessageBoxResult.Custom2 : MessageBoxResult.Custom1);
             }
             else if (OperatingSystem.IsWindows() && answer == MessageBoxResult.Custom1)
             {
                 await Task.Yield();
-                ClosePrompt(owner, MessageBoxResult.Custom1);
+                await ClosePromptAsync(owner, MessageBoxResult.Custom1);
             }
             else if (OperatingSystem.IsWindows() && answer == MessageBoxResult.Custom2 && !VulkanHelper.IsInstalled())
             {
                 await Task.Yield();
-                ClosePrompt(owner, MessageBoxResult.Yes);
+                await ClosePromptAsync(owner, MessageBoxResult.Yes);
             }
 
             await Task.Yield();
@@ -278,7 +278,7 @@ public class CrispAsrGpuTests : TestWithFreshSettings
             var expected = string.Format(Se.Language.Translate.CrispAsrSwitchBuildInfo, "MADLAD");
             var prompt = owner.OwnedWindows.OfType<MessageBox>().Single();
             Assert.Contains(prompt.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.Contains(expected) == true);
-            ClosePrompt(owner, MessageBoxResult.Cancel);
+            await ClosePromptAsync(owner, MessageBoxResult.Cancel);
             Assert.Null(await result);
         }
         finally
@@ -375,9 +375,16 @@ public class CrispAsrGpuTests : TestWithFreshSettings
         return folder;
     }
 
-    private static void ClosePrompt(Window owner, MessageBoxResult answer)
+    private static async Task ClosePromptAsync(Window owner, MessageBoxResult answer)
     {
-        Dispatcher.UIThread.RunJobs();
+        // The build hint awaits GPU detection (up to three seconds) before opening the dialog.
+        // Leave the dispatcher free for its continuation and still require exactly one prompt.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        while (!owner.OwnedWindows.OfType<MessageBox>().Any())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
         owner.OwnedWindows.OfType<MessageBox>().Single().Close(answer);
         Dispatcher.UIThread.RunJobs();
     }
