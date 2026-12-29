@@ -227,4 +227,141 @@ public class MkvFolderTests : TestWithFreshSettings
             folder.Delete(true);
         }
     }
+
+    [Fact]
+    public void AudioSelectionUsesLanguageAndAvoidsCommentaryAndAmbiguousDubs()
+    {
+        var tracks = MkvAudio.Read([
+            new() { IsVideo = true, TrackNumber = 1 },
+            new() { IsAudio = true, TrackNumber = 3, Language = "eng", IsDefault = true, Name = "Commentary" },
+            new() { IsAudio = true, TrackNumber = 5, LanguageIetf = "en-US" },
+            new() { IsAudio = true, TrackNumber = 6, Language = "hrv" }
+        ]);
+        Assert.Equal(1, MkvAudio.Select(tracks, "en", 0)?.Index);
+        Assert.Equal(6, MkvAudio.Select(tracks, "hr", 0)?.Track);
+        Assert.Null(MkvAudio.Select(tracks, "fr", 0));
+        Assert.Equal(3, MkvAudio.Select(tracks, "fr", 1)?.Track);
+        Assert.Null(MkvAudio.Select(tracks, "en", 4));
+        var unknown = new MkvAudio(0, 1, null, "", true);
+        Assert.Equal(unknown, MkvAudio.Select([unknown], "fr", 0));
+        Assert.Null(MkvAudio.Select([unknown, unknown with { Index = 1 }], "fr", 0));
+    }
+
+    [Fact]
+    public void SpeechReaderRequiresTimedText()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(folder.FullName, "audio.srt");
+            Assert.Throws<InvalidDataException>(() => MkvSpeech.Read(path));
+            File.WriteAllText(path, "No speech");
+            Assert.Throws<InvalidDataException>(() => MkvSpeech.Read(path));
+            File.WriteAllText(path, "1\n00:00:02,000 --> 00:00:01,500\nInvalid\n");
+            Assert.Throws<InvalidDataException>(() => MkvSpeech.Read(path));
+            File.WriteAllText(path, "1\n00:00:02,000 --> 00:00:03,500\n  Dobar dan!\n");
+            var cue = Assert.Single(MkvSpeech.Read(path).Paragraphs);
+            Assert.Equal(2000, cue.StartTime.TotalMilliseconds);
+            Assert.Equal(3500, cue.EndTime.TotalMilliseconds);
+            Assert.Equal("Dobar dan!", cue.Text);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task SpeechDoesNotReplaceAnyEmbeddedSubtitleOrRunOnUnmatchedAudio()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(folder.FullName, "sample.mkv");
+            var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Files", "sample_MKV_SRT.mkv"));
+            File.WriteAllBytes(file, bytes);
+            var options = Settings with { Speech = new("unused", "unused", "unused", false, 0) };
+            Task<string> Run(MkvQueueSettings settings) => MkvFolderJob.RunAsync(file, settings,
+                (_, _, _, _) => throw new Exception("Unexpected translation"), _ => { }, CancellationToken.None);
+            Assert.Equal("Skipped · no matching text track", await Run(options));
+            Assert.Equal("Skipped · has subtitles", await Run(options with { Target = "en" }));
+            // Change the fixture's TrackType element from subtitles to audio, leaving it untagged.
+            var type = bytes.AsSpan().IndexOf(Convert.FromHexString("838111"));
+            Assert.True(type >= 0);
+            bytes[type + 2] = 2;
+            File.WriteAllBytes(file, bytes);
+            var inventory = MkvFolderJob.Inspect(file);
+            Assert.Empty(inventory.Tracks);
+            Assert.Single(inventory.Audio);
+            Assert.Equal("Skipped · no matching text track", await Run(Settings));
+            Assert.Equal("Skipped · no matching audio", await Run(options with { Speech = options.Speech! with { AudioNumber = 2 } }));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TranscribeOnlyAcceptsUntaggedAudioWithoutTranslationSettings()
+    {
+        var vm = new AutoTranslateViewModel(new WindowService(new NullServiceProvider()), new FolderHelper());
+        vm.Initialize(new Subtitle());
+        var window = new MkvFolderWindow(vm);
+        var folder = Directory.CreateTempSubdirectory();
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Files", "sample_MKV_SRT.mkv"));
+            var index = bytes.AsSpan().IndexOf(Convert.FromHexString("838111"));
+            Assert.True(index >= 0);
+            bytes[index + 2] = 2;
+            File.WriteAllBytes(Path.Combine(folder.FullName, "audio.mkv"), bytes);
+            await window.ScanFolderAsync(folder.FullName, false);
+            ComboBox Picker(string name) => window.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == name);
+            var source = Picker("SourceLanguage");
+            var task = Picker("QueueTask");
+            Assert.False(source.IsEnabled);
+            task.SelectedIndex = 1;
+            var speech = Picker("SpeechEngine");
+            speech.SelectedIndex = 0;
+            var models = Picker("SpeechModel");
+            models.SelectedItem = models.Items.Cast<object>().First(m => m.ToString()!.StartsWith("base ("));
+            Assert.False(Picker("QueueEngine").IsEnabled);
+            Assert.False(Picker("TargetLanguage").IsEnabled);
+            Assert.True(source.IsEnabled);
+            Assert.Null(source.SelectedItem);
+            source.SelectedItem = source.Items.Cast<object>().Single(o => o.ToString() == "Croatian");
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            speech.SelectedIndex = speech.ItemCount - 1;
+            Assert.Equal("Croatian", source.SelectedItem?.ToString());
+            Assert.Equal(2, Picker("AudioStream").ItemCount);
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Transcribe");
+            vm.SelectedSourceLanguage = null;
+            vm.SelectedTargetLanguage = null;
+            var called = false;
+            Assert.True(await vm.RunFoldersAsync(0, false, false, true, "", (settings, _, token) =>
+            {
+                Assert.False(token.IsCancellationRequested);
+                Assert.Equal("hr", settings.Source);
+                Assert.Equal("hr", settings.Target);
+                called = true;
+                return Task.CompletedTask;
+            }, "hr"));
+            Assert.True(called);
+            task.SelectedIndex = 2;
+            Assert.True(Picker("QueueEngine").IsEnabled);
+            Assert.True(Picker("TargetLanguage").IsEnabled);
+            task.SelectedIndex = 0;
+            Assert.False(source.IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+            folder.Delete(true);
+        }
+    }
 }

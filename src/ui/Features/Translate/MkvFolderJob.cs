@@ -21,8 +21,9 @@ using System.Threading.Tasks;
 namespace Nikse.SubtitleEdit.Features.Translate;
 
 internal sealed record MkvQueueSettings(string Source, string Target, string Profile, int Track,
-    string? MkvMerge, string? Ffmpeg, bool Resume, string? SelectedTag = null)
+    string? MkvMerge, string? Ffmpeg, bool Resume, string? SelectedTag = null, MkvSpeech? Speech = null)
 {
+    internal bool TranscriptOnly => Speech != null && Source == Target;
     internal string Title => Target == "hr" ? "Hrvatski" : MkvFolderJob.LanguageName(Target, native: true);
     internal string Folder => MkvFolderJob.LanguageName(Target);
 }
@@ -38,11 +39,12 @@ internal sealed record MkvSubtitleInfo(int Number, string? Tag, string Kind, str
 
 internal sealed record MkvInventory(string File, List<MkvSubtitleInfo> Tracks, string? Error = null)
 {
+    internal List<MkvAudio> Audio { get; init; } = [];
     internal string Languages => Error != null ? "Unreadable" : Tracks.Count == 0 ? "No subtitles" :
         string.Join(", ", Tracks.Select(t => t.Label).Distinct().Order(StringComparer.CurrentCultureIgnoreCase));
 
     internal string Details => Error ?? string.Join(Environment.NewLine, Tracks.Select(t =>
-        $"#{t.Number}   {t.Language}   {t.Kind}   {t.Name}".Trim()));
+        $"#{t.Number}   {t.Language}   {t.Kind}   {t.Name}".Trim()).Concat(Audio.Select(a => a.Label)));
 }
 
 /// <summary>One input at a time. Only publish an MKV once the temporary copy has passed verification.</summary>
@@ -95,7 +97,7 @@ internal static class MkvFolderJob
         return tag;
     }
 
-    private static string? Tag(MatroskaTrackInfo track) => Language(track.LanguageIetf) ?? Language(track.Language);
+    internal static string? Tag(MatroskaTrackInfo track) => Language(track.LanguageIetf) ?? Language(track.Language);
 
     private static bool Matches(string? tag, string requested) =>
         tag == requested || tag?.StartsWith(requested + "-", StringComparison.OrdinalIgnoreCase) == true;
@@ -179,8 +181,12 @@ internal static class MkvFolderJob
             {
                 return new(path, [], "Invalid Matroska file.");
             }
-            return new(path, file.GetTracks().Where(t => t.IsSubtitle)
-                .Select(t => new MkvSubtitleInfo(t.TrackNumber, Tag(t), Kind(t), t.Name ?? "")).ToList());
+            var tracks = file.GetTracks();
+            return new(path, tracks.Where(t => t.IsSubtitle)
+                .Select(t => new MkvSubtitleInfo(t.TrackNumber, Tag(t), Kind(t), t.Name ?? "")).ToList())
+            {
+                Audio = MkvAudio.Read(tracks)
+            };
         }
         catch (Exception ex)
         {
@@ -268,21 +274,138 @@ internal static class MkvFolderJob
                 return "Skipped · target track exists";
             }
 
+            if (options.TranscriptOnly && tracks.Any(t => t.IsSubtitle))
+            {
+                return "Skipped · has subtitles";
+            }
             selected = SelectTrack(tracks.Where(t => IsSource(t, options)).Select(t => (t, Extract(file, t, token))));
         }
 
+        string? transcriptCache = null;
         if (selected == null)
         {
-            return "Skipped · no matching text track";
+            if (options.Speech is not { } speech || tracks.Any(t => t.IsSubtitle))
+            {
+                return "Skipped · no matching text track";
+            }
+
+            var spoken = options.SelectedTag ?? options.Source;
+            var audio = MkvAudio.Select(MkvAudio.Read(tracks), spoken, speech.AudioNumber);
+            if (audio == null)
+            {
+                return "Skipped · no matching audio";
+            }
+
+            Directory.CreateDirectory(subs);
+            var fingerprint = JsonSerializer.Serialize(new { source.Name, size, modified, audio.Index, spoken,
+                speech.Engine, speech.Model, ModelDate = File.GetLastWriteTimeUtc(speech.Model),
+                EngineDate = File.GetLastWriteTimeUtc(speech.Engine) });
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprint)))[..24];
+            transcriptCache = Path.Combine(subs, key + ".speech.srt");
+            if (options.Resume && File.Exists(transcriptCache))
+            {
+                report(new("Resuming transcript"));
+                selected = (audio.Track, MkvSpeech.Read(transcriptCache));
+            }
+            else
+            {
+                var transcript = await speech.TranscribeAsync(path, audio, spoken, report, token);
+                token.ThrowIfCancellationRequested();
+                WriteAtomic(transcriptCache, new SubRip().ToText(transcript, ""), true);
+                selected = (audio.Track, transcript);
+            }
         }
 
         var (number, original) = selected.Value;
+        var translated = original;
+        string? checkpoint = null;
+        if (!options.TranscriptOnly)
+        {
+            (translated, checkpoint) = await TranslateAsync(source.Name, size, modified, subs, number, original,
+                options, translate, report, token);
+        }
+        token.ThrowIfCancellationRequested();
+        source.Refresh();
+        if (source.Length != size || source.LastWriteTimeUtc != modified)
+        {
+            throw new IOException("Source changed during processing.");
+        }
+        if (transcriptCache != null && !options.TranscriptOnly)
+        {
+            SaveSubtitle(Path.Combine(subs, $"{stem}.{options.SelectedTag ?? options.Source}.srt"), original);
+        }
+        SaveSubtitle(srt, translated);
+        var count = translated.Paragraphs.Count;
+
+        if (options.MkvMerge != null)
+        {
+            report(new("Muxing", count, count, number));
+            var temp = Path.Combine(folder, $".{Guid.NewGuid():N}.partial.mkv");
+            try
+            {
+                await Execute(options.MkvMerge, ["-q", "--engage", "force_passthrough_packetizer",
+                    "--engage", "keep_whitespaces_in_text_subtitles", "-o", temp, path,
+                    "--language", "0:" + options.Target, "--track-name", "0:" + options.Title,
+                    "--default-track-flag", "0:no", "--forced-display-flag", "0:no", "--sub-charset", "0:UTF-8", srt], token);
+                report(new("Verifying", count, count, number));
+                Verify(temp, tracks, translated, options, token);
+                if (options.Ffmpeg != null)
+                {
+                    var before = await Hashes(options.Ffmpeg, path, token);
+                    var after = await Hashes(options.Ffmpeg, temp, token);
+                    if (before.Length == 0 || after.Length != before.Length + 1 || !before.SequenceEqual(after.Take(before.Length)))
+                    {
+                        throw new InvalidDataException("Original stream checksums differ.");
+                    }
+                }
+                token.ThrowIfCancellationRequested();
+                source.Refresh();
+                if (source.Length != size || source.LastWriteTimeUtc != modified)
+                {
+                    throw new IOException("Source changed during translation.");
+                }
+                File.Move(temp, dest);
+            }
+            finally
+            {
+                File.Delete(temp);
+            }
+        }
+
+        if (transcriptCache != null)
+        {
+            File.Delete(transcriptCache);
+        }
+        if (checkpoint != null)
+        {
+            File.Delete(checkpoint);
+        }
+        return "Completed";
+    }
+
+    private static void SaveSubtitle(string srt, Subtitle translated)
+    {
+        var srtText = new SubRip().ToText(translated, "");
+        if (!File.Exists(srt))
+        {
+            WriteAtomic(srt, srtText, false);
+        }
+        else if (File.ReadAllText(srt) != srtText)
+        {
+            throw new IOException("A different SRT exists. Move it before retrying.");
+        }
+    }
+
+    private static async Task<(Subtitle Result, string Checkpoint)> TranslateAsync(string name, long size, DateTime modified,
+        string subs, int number, Subtitle original, MkvQueueSettings options, Translate translate,
+        Action<MkvJobProgress> report, CancellationToken token)
+    {
         var rows = new ObservableCollection<TranslateRow>(original.Paragraphs.Select(p => new TranslateRow
         {
             Number = p.Number, Show = p.StartTime.TimeSpan, Hide = p.EndTime.TimeSpan,
             Text = p.Text, Duration = p.Duration.ToShortDisplayString()
         }));
-        var id = JsonSerializer.Serialize(new { source.Name, size, modified, number, options.Source, options.Target, options.Profile,
+        var id = JsonSerializer.Serialize(new { Name = name, size, modified, number, options.Source, options.Target, options.Profile,
             Lines = rows.Select(r => new { r.Show, r.Hide, r.Text }) });
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id)))[..24];
         Directory.CreateDirectory(subs);
@@ -337,53 +460,7 @@ internal static class MkvFolderJob
             translated.Paragraphs[i].Text = text.Trim();
         }
 
-        var srtText = new SubRip().ToText(translated, "");
-        if (!File.Exists(srt))
-        {
-            WriteAtomic(srt, srtText, false);
-        }
-        else if (File.ReadAllText(srt) != srtText)
-        {
-            throw new IOException("A different SRT exists. Move it before retrying.");
-        }
-
-        if (options.MkvMerge != null)
-        {
-            report(new("Muxing", rows.Count, rows.Count, number));
-            var temp = Path.Combine(folder, $".{Guid.NewGuid():N}.partial.mkv");
-            try
-            {
-                await Execute(options.MkvMerge, ["-q", "--engage", "force_passthrough_packetizer",
-                    "--engage", "keep_whitespaces_in_text_subtitles", "-o", temp, path,
-                    "--language", "0:" + options.Target, "--track-name", "0:" + options.Title,
-                    "--default-track-flag", "0:no", "--forced-display-flag", "0:no", "--sub-charset", "0:UTF-8", srt], token);
-                report(new("Verifying", rows.Count, rows.Count, number));
-                Verify(temp, tracks, translated, options, token);
-                if (options.Ffmpeg != null)
-                {
-                    var before = await Hashes(options.Ffmpeg, path, token);
-                    var after = await Hashes(options.Ffmpeg, temp, token);
-                    if (before.Length == 0 || after.Length != before.Length + 1 || !before.SequenceEqual(after.Take(before.Length)))
-                    {
-                        throw new InvalidDataException("Original stream checksums differ.");
-                    }
-                }
-                token.ThrowIfCancellationRequested();
-                source.Refresh();
-                if (source.Length != size || source.LastWriteTimeUtc != modified)
-                {
-                    throw new IOException("Source changed during translation.");
-                }
-                File.Move(temp, dest);
-            }
-            finally
-            {
-                File.Delete(temp);
-            }
-        }
-
-        File.Delete(checkpoint);
-        return "Completed";
+        return (translated, checkpoint);
     }
 
     private static void WriteAtomic(string path, string content, bool replace)
@@ -449,7 +526,8 @@ internal static class MkvFolderJob
         return lines.Select(s => s[^64..]).ToArray();
     }
 
-    private static async Task<string> Execute(string tool, string[] args, CancellationToken token)
+    internal static async Task<string> Execute(string tool, string[] args, CancellationToken token,
+        Action<string>? onErrorLine = null)
     {
         token.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(tool)
@@ -463,7 +541,25 @@ internal static class MkvFolderJob
         }
         using var process = Process.Start(start) ?? throw new IOException($"Could not start {tool}.");
         var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
+        async Task<string> ReadErrors()
+        {
+            if (onErrorLine == null)
+            {
+                return await process.StandardError.ReadToEndAsync();
+            }
+            var log = new StringBuilder();
+            while (await process.StandardError.ReadLineAsync() is { } line)
+            {
+                onErrorLine(line);
+                log.AppendLine(line);
+                if (log.Length > 8192)
+                {
+                    log.Remove(0, log.Length - 4096);
+                }
+            }
+            return log.ToString();
+        }
+        var stderr = ReadErrors();
         try
         {
             await process.WaitForExitAsync(token);
@@ -475,6 +571,7 @@ internal static class MkvFolderJob
                 process.Kill(true);
             }
             await process.WaitForExitAsync();
+            await Task.WhenAll(stdout, stderr);
             throw;
         }
 
@@ -482,7 +579,8 @@ internal static class MkvFolderJob
         var error = await stderr;
         if (process.ExitCode != 0)
         {
-            throw new IOException($"{Path.GetFileName(tool)} ({process.ExitCode}): {error} {output}".Trim());
+            var detail = onErrorLine == null ? error + " " + output : error;
+            throw new IOException($"{Path.GetFileName(tool)} ({process.ExitCode}): {detail}".Trim());
         }
         return output;
     }

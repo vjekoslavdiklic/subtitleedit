@@ -1,4 +1,20 @@
-﻿# Subtitle Edit · MKV Translation Queue
+﻿# Subtitle Edit · MKV transcription and translation
+
+**Speech-to-text preview** · This branch adds two tasks to **Translate → Translate MKV folders**. Build [this branch](docs/features/translate-mkv-folders.md#build-and-tools) to try them. The 1.0.0 downloads below contain the earlier translation queue only.
+
+| Task | MKV without subtitles | MKV with subtitles |
+| --- | --- | --- |
+| Translate subtitles | Skip | Translate an eligible text track |
+| Transcribe only | Generate a timed SRT in the spoken language | Skip |
+| Transcribe + translate | Generate the source SRT, then translate it | Translate an eligible text track |
+
+![Transcription-only queue using Whisper on the CPU with one English audio file and one already subtitled file](docs/screenshots/mkv-queue/transcribe.png)
+
+Select **Add folder**, choose a **Task** and confirm the **Source language** spoken in the video. Pick **Whisper** or **Parakeet** and a model. **Download & start** retrieves missing speech components. FFmpeg extracts audio locally. For transcription alone you can leave Ollama closed. For translations, choose a target language and any supported translation engine, including Local Qwen.
+
+[Audio selection, model setup and output examples](docs/features/translate-mkv-folders.md#transcribe-mkvs-without-subtitles)
+
+## Stable release · MKV Translation Queue 1.0.0
 
 Translate the embedded subtitles in a folder of MKV files from one window. Pick a source language found in the files, choose a target language and save either SRT files or new MKV copies with a selectable subtitle track. **The original videos stay in place.**
 

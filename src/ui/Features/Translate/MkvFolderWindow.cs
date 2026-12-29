@@ -20,7 +20,7 @@ using System.Threading.Tasks;
 
 namespace Nikse.SubtitleEdit.Features.Translate;
 
-public sealed class MkvFolderWindow : Window
+public sealed partial class MkvFolderWindow : Window
 {
     private const string Croatian = "Prevodi na standardni hrvatski jezik (hr-HR), latinicom i ijekavicom. " +
         "Piši prirodno i sažeto, u skladu s tonom dijaloga. Izbjegavaj ekavicu i srpske jezične oblike. " +
@@ -73,13 +73,25 @@ public sealed class MkvFolderWindow : Window
         _source.SelectionChanged += (_, _) => SelectSource();
         _track.TextChanged += (_, _) => RefreshSources();
 
-        var choices = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,Auto"), ColumnSpacing = 16 };
-        choices.Add(Field("Engine", _engine), 0, 0);
-        choices.Add(Field("Source language", _source), 0, 1);
-        choices.Add(Field("Target language", _target), 0, 2);
+        var choices = new Grid { ColumnDefinitions = new ColumnDefinitions("1.2*,*,*,*,Auto"), ColumnSpacing = 12 };
+        choices.Add(Field("Task", _task), 0, 0);
+        var engineField = Field("Engine", _engine);
+        var targetField = Field("Target language", _target);
+        choices.Add(engineField, 0, 1);
+        choices.Add(Field("Source language", _source), 0, 2);
+        choices.Add(targetField, 0, 3);
+        var hint = new TextBlock { Text = "Create subtitles in the spoken language for files without subtitle tracks.",
+            TextWrapping = TextWrapping.Wrap, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+        choices.Add(hint, 0, 3);
+        _task.SelectionChanged += (_, _) =>
+        {
+            engineField.IsVisible = targetField.IsVisible = _options.IsVisible = !TranscriptOnly;
+            hint.IsVisible = TranscriptOnly;
+            choices.ColumnDefinitions = new ColumnDefinitions(TranscriptOnly ? "1.2*,0,1.2*,2*,0" : "1.2*,*,*,*,Auto");
+        };
         _options.VerticalAlignment = VerticalAlignment.Bottom;
         _options.Click += (_, _) => ShowOptions(!_details.IsVisible);
-        choices.Add(_options, 0, 3);
+        choices.Add(_options, 0, 4);
 
         var update = UiUtil.MakeButton(Se.Language.General.Update, vm.UpdateEngineCommand);
         update.Bind(IsVisibleProperty, new Binding(nameof(vm.EngineUpdateButtonIsVisible)));
@@ -100,14 +112,16 @@ public sealed class MkvFolderWindow : Window
             if (_list.SelectedItem is Entry item)
             {
                 _list.Items.Remove(item);
+                UpdateAudioChoices();
                 RefreshSources();
             }
         };
         var clear = UiUtil.MakeButton("Clear");
-        clear.Click += (_, _) => { _list.Items.Clear(); RefreshSources(); };
+        clear.Click += (_, _) => { _list.Items.Clear(); UpdateAudioChoices(); RefreshSources(); };
         _mux.IsCheckedChanged += (_, _) => _verify.IsEnabled = _mux.IsChecked == true;
         _settings.Children.Add(Row(add, remove, clear, _recursive));
         _settings.Children.Add(choices);
+        _settings.Children.Add(BuildSpeechPanel(trackLabel));
         _settings.Children.Add(_details);
         _settings.Children.Add(Row(_mux, _verify, _resume));
         _settings.Children.Add(_output);
@@ -194,11 +208,16 @@ public sealed class MkvFolderWindow : Window
         public override string ToString() => Local ? "Local Qwen" : Engine.Name;
     }
 
-    private sealed record SourceChoice(string Tag, TranslationPair? Language, int Count, int Total)
+    private sealed record SourceChoice(string Tag, TranslationPair? Language, int Count, int Total,
+        bool SpeechMode = false, bool AudioTagged = false)
     {
         public override string ToString()
         {
             var label = Total == 0 ? Language!.ToString() : MkvFolderJob.LanguageName(Tag);
+            if (SpeechMode)
+            {
+                return label;
+            }
             if (Language == null)
             {
                 return label + " · unsupported by engine";
@@ -224,14 +243,18 @@ public sealed class MkvFolderWindow : Window
         ShowOptions(_initialized);
     }
 
-    private bool Manual => !string.IsNullOrWhiteSpace(_track.Text);
+    private bool Manual => !UseSpeech && !string.IsNullOrWhiteSpace(_track.Text);
 
     private void RefreshSources()
     {
         var entries = _list.Items.Cast<Entry>().ToList();
         var last = (_source.SelectedItem as SourceChoice)?.Tag;
         var choices = new List<SourceChoice>();
-        if (Manual)
+        if (UseSpeech)
+        {
+            choices = SpeechSources(entries);
+        }
+        else if (Manual)
         {
             foreach (var language in _vm.SourceLanguages)
             {
@@ -258,20 +281,27 @@ public sealed class MkvFolderWindow : Window
 
         _source.ItemsSource = choices;
         _source.IsEnabled = choices.Count > 0;
-        _source.PlaceholderText = entries.Count == 0 ? "Add a folder first" : "No tagged text subtitles";
+        _source.PlaceholderText = entries.Count == 0 ? "Add a folder first" :
+            UseSpeech ? "Choose spoken language" : "No tagged text subtitles";
         _source.SelectedItem = choices.FirstOrDefault(c => c.Tag == last)
             ?? (Manual ? choices.FirstOrDefault(c => c.Tag == "en") : null)
-            ?? choices.FirstOrDefault(c => c.Language != null) ?? choices.FirstOrDefault();
+            ?? (UseSpeech ? choices.FirstOrDefault(c => c.Count > 0 || c.AudioTagged) :
+                choices.FirstOrDefault(c => c.Language != null) ?? choices.FirstOrDefault());
         SelectSource();
     }
 
     private void SelectSource()
     {
         var source = _source.SelectedItem as SourceChoice;
-        _vm.SelectedSourceLanguage = source?.Language;
+        if (!TranscriptOnly)
+        {
+            _vm.SelectedSourceLanguage = source?.Language;
+        }
         foreach (var entry in _list.Items.Cast<Entry>())
         {
-            var status = entry.Info.Error ?? (Manual ? "Manual track" :
+            var status = entry.Info.Error ?? (UseSpeech && entry.Info.Tracks.Count == 0 ? SpeechStatus(entry.Info, source) :
+                TranscriptOnly ? "Has subtitles · skip" :
+                Manual ? "Manual track" :
                 entry.Info.Tracks.Count == 0 ? "No subtitles" :
                 entry.Info.Tracks.All(t => t.Kind is "image" or "unsupported") ? "Requires OCR" :
                 source == null ? "Check track tags" :
@@ -279,7 +309,7 @@ public sealed class MkvFolderWindow : Window
                 "Queued");
             entry.ShowStatus(status);
         }
-        UpdateReady();
+        UpdateTarget();
     }
 
     private void UpdateReady(bool updateSummary = true)
@@ -289,20 +319,27 @@ public sealed class MkvFolderWindow : Window
             return;
         }
         var source = _source.SelectedItem as SourceChoice;
-        var target = MkvFolderJob.Language(_vm.SelectedTargetLanguage);
-        var same = target != null && (target == source?.Tag || target == MkvFolderJob.Language(source?.Language));
+        var target = TranscriptOnly ? source?.Tag : MkvFolderJob.Language(_vm.SelectedTargetLanguage);
+        var same = !TranscriptOnly && target != null && (target == source?.Tag || target == MkvFolderJob.Language(source?.Language));
         var invalidTrack = Manual && (!int.TryParse(_track.Text, out var track) || track <= 0);
-        _start.IsEnabled = _list.ItemCount > 0 && source?.Language != null && target != null && !same && !invalidTrack;
+        var speechCount = UseSpeech && source != null ? CountSpeech(source) : 0;
+        _start.Content = speechCount > 0 && !SpeechInstalled() ? "Download & start" : "Start queue";
+        _start.IsEnabled = _list.ItemCount > 0 && (TranscriptOnly ? speechCount > 0 : source?.Language != null)
+            && target != null && !same && !invalidTrack && (!UseSpeech || speechCount > 0 || source?.Count > 0);
         if (!updateSummary)
         {
             return;
         }
-        _summary.Text = _list.ItemCount == 0 ? "Add a folder to see available subtitle languages." :
+        _summary.Text = _list.ItemCount == 0 ? "Add a folder to see available subtitle and audio languages." :
+            UseSpeech && source == null ? "Choose the spoken language. For multiple untagged tracks, select an audio number." :
+            TranscriptOnly && speechCount == 0 ? "No subtitle-free files match this language and audio track." :
+            TranscriptOnly ? $"{speechCount} to transcribe · {_list.ItemCount - speechCount} to skip" :
             invalidTrack ? "Enter a positive track number or clear it for automatic selection." :
             source == null ? "No tagged dialogue tracks. Check the languages column or override the track in Engine options." :
-            source.Language == null ? "Choose an engine that supports this source language." :
+            !TranscriptOnly && source.Language == null ? "Choose an engine that supports this source language." :
             same ? "Choose a different target language." :
             target == null ? "Choose a target language." :
+            UseSpeech ? $"{speechCount} to transcribe · {source.Count} with matching subtitles · {_list.ItemCount - speechCount - source.Count} unavailable" :
             Manual ? $"Using track {_track.Text} in all {_list.ItemCount} files." :
             source.Count < source.Total ? $"{source.Count} of {source.Total} files have this source. The rest will be skipped." :
             $"{_list.ItemCount} file(s) in queue";
@@ -321,7 +358,11 @@ public sealed class MkvFolderWindow : Window
             _instructions.Text = target == null ? "" : _prompts.GetValueOrDefault(target, target == "hr" ? Croatian : "");
         }
         _instructions.IsVisible = _vm.SelectedAutoTranslator is AdvancedTranslatorBase;
-        _output.Text = target == null ? "Choose a target language" :
+        if (TranscriptOnly)
+        {
+            target = (_source.SelectedItem as SourceChoice)?.Tag;
+        }
+        _output.Text = target == null ? (TranscriptOnly ? "Choose the spoken language" : "Choose a target language") :
             $"Output in “{MkvFolderJob.LanguageName(target)}” beside each source";
         UpdateReady();
     }
@@ -361,9 +402,9 @@ public sealed class MkvFolderWindow : Window
     internal async Task ScanFolderAsync(string folder, bool recursive)
     {
         _lastFolder = folder;
-        var output = MkvFolderJob.Language(_vm.SelectedTargetLanguage) is { } code ? MkvFolderJob.LanguageName(code) : "";
+        var output = (TranscriptOnly ? (_source.SelectedItem as SourceChoice)?.Tag : MkvFolderJob.Language(_vm.SelectedTargetLanguage)) is { } code ? MkvFolderJob.LanguageName(code) : "";
         var seen = _list.Items.Cast<Entry>().Select(e => e.File).ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        _summary.Text = "Reading subtitle languages…";
+        _summary.Text = "Reading subtitle and audio languages…";
         var files = await Task.Run(() => MkvFolderJob.Enumerate(folder, recursive, output)
             .Where(seen.Add).Order(StringComparer.OrdinalIgnoreCase).Select(MkvFolderJob.Inspect).ToList());
         foreach (var file in files)
@@ -371,6 +412,7 @@ public sealed class MkvFolderWindow : Window
             _list.Items.Add(new Entry(file));
         }
         SetBusy(false);
+        UpdateAudioChoices();
         RefreshSources();
         if (files.Count == 0)
         {
@@ -391,18 +433,31 @@ public sealed class MkvFolderWindow : Window
     private async Task StartAsync()
     {
         var track = 0;
-        if (!string.IsNullOrWhiteSpace(_track.Text) && (!int.TryParse(_track.Text, out track) || track <= 0))
+        if (Manual && (!int.TryParse(_track.Text, out track) || track <= 0))
         {
             _summary.Text = "Enter a track number or leave the field blank for automatic selection.";
             return;
         }
 
         SetBusy(true);
-        _summary.Text = "Preparing translation…";
+        _summary.Text = "Preparing queue…";
         try
         {
+            var source = (SourceChoice)_source.SelectedItem!;
+            MkvSpeech? speech = null;
+            if (UseSpeech && CountSpeech(source) > 0)
+            {
+                speech = await PrepareSpeechAsync();
+                if (speech == null)
+                {
+                    _summary.Text = "Speech setup incomplete. Check the engine and model, then retry.";
+                    return;
+                }
+            }
             if (!await _vm.RunFoldersAsync(track, _mux.IsChecked == true, _verify.IsChecked == true, _resume.IsChecked == true,
-                    _instructions.Text?.Trim() ?? "", ProcessFilesAsync))
+                    _instructions.Text?.Trim() ?? "", (settings, translate, token) =>
+                        ProcessFilesAsync(settings with { Speech = speech, SelectedTag = Manual ? null : source.Tag },
+                            translate, token), TranscriptOnly ? source.Tag : null))
             {
                 _summary.Text = "Check your translation settings and try again.";
             }
@@ -423,10 +478,6 @@ public sealed class MkvFolderWindow : Window
 
     private async Task ProcessFilesAsync(MkvQueueSettings settings, MkvFolderJob.Translate translate, CancellationToken token)
     {
-        if (!Manual && _source.SelectedItem is SourceChoice source)
-        {
-            settings = settings with { SelectedTag = source.Tag };
-        }
         _pause.IsEnabled = true;
         var entries = _list.Items.Cast<Entry>().ToList();
         var completed = 0;
@@ -520,7 +571,10 @@ public sealed class MkvFolderWindow : Window
                 TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, file);
             grid.Add(name, 0, 0);
-            var languages = new TextBlock { Text = info.Languages, TextWrapping = TextWrapping.Wrap, Foreground = EditorChrome.DimTextBrush };
+            var languages = new TextBlock { Text = info is { Error: null, Tracks.Count: 0 } ?
+                info.Audio.Count == 0 ? "No subtitles or audio" :
+                "No subtitles · " + string.Join(", ", info.Audio.Select(a => a.Tag == null ? "Untagged audio" : MkvFolderJob.LanguageName(a.Tag) + " audio").Distinct())
+                : info.Languages, TextWrapping = TextWrapping.Wrap, Foreground = EditorChrome.DimTextBrush };
             ToolTip.SetTip(languages, info.Details);
             grid.Add(languages, 0, 1);
             grid.Add(_status, 0, 2);
@@ -531,7 +585,9 @@ public sealed class MkvFolderWindow : Window
 
         internal void ShowStatus(string status, int current = 0, int total = 0, int track = 0)
         {
-            _status.Text = total > 0 ? $"{status} · Track {track} · {current}/{total}" : status;
+            _progress.IsIndeterminate = total == 0 && (status == "Transcribing" || status.StartsWith("Extracting audio"));
+            _status.Text = status == "Transcribing" && total > 0 ? $"Transcribing · {current}%" :
+                total > 0 ? $"{status} · Track {track} · {current}/{total}" : status;
             ToolTip.SetTip(_status, _status.Text);
             _progress.Value = total > 0 ? current * 100.0 / total : status == "Completed" ? 100 : 0;
         }

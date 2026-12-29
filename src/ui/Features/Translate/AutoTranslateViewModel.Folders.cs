@@ -1,4 +1,5 @@
 using Nikse.SubtitleEdit.Features.Translate.LlamaCppAdvanced;
+using Nikse.SubtitleEdit.Features.Video.SpeechToText;
 using Nikse.SubtitleEdit.Logic.Config;
 using Nikse.SubtitleEdit.Logic.Media;
 using Nikse.SubtitleEdit.UiLogic.AutoTranslate;
@@ -40,12 +41,45 @@ public partial class AutoTranslateViewModel
         }
     }
 
-    internal async Task<bool> RunFoldersAsync(int track, bool mux, bool checksums, bool resume, string instructions,
-        Func<MkvQueueSettings, MkvFolderJob.Translate, CancellationToken, Task> run)
+    internal async Task<bool> PrepareSpeechAsync(SpeechToTextModelDisplay selected)
     {
-        var from = MkvFolderJob.Language(SelectedSourceLanguage);
-        var to = MkvFolderJob.Language(SelectedTargetLanguage);
-        if (from == null || to == null || from == to)
+        var engine = selected.Engine;
+        if (!engine.IsEngineInstalled())
+        {
+            var dialog = await _windowService.ShowDialogAsync<DownloadSpeechToTextEngineWindow, DownloadSpeechToTextEngineViewModel>(
+                Window!, vm =>
+                {
+                    vm.Engine = engine;
+                    vm.CrispAsrWindowsVariant = "cpu";
+                    vm.StartDownload();
+                });
+            if (!dialog.OkPressed || !engine.IsEngineInstalled())
+            {
+                return false;
+            }
+        }
+        if (!engine.IsModelInstalled(selected.Model))
+        {
+            var dialog = await _windowService.ShowDialogAsync<DownloadSpeechToTextModelsWindow, DownloadSpeechToTextModelsViewModel>(
+                Window!, vm =>
+                {
+                    vm.SetModels([selected], engine, selected);
+                    vm.StartDownload();
+                });
+            if (!dialog.OkPressed || !engine.IsModelInstalled(selected.Model))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    internal async Task<bool> RunFoldersAsync(int track, bool mux, bool checksums, bool resume, string instructions,
+        Func<MkvQueueSettings, MkvFolderJob.Translate, CancellationToken, Task> run, string? transcriptLanguage = null)
+    {
+        var from = transcriptLanguage ?? MkvFolderJob.Language(SelectedSourceLanguage);
+        var to = transcriptLanguage ?? MkvFolderJob.Language(SelectedTargetLanguage);
+        if (from == null || to == null || (transcriptLanguage == null && from == to))
         {
             throw new InvalidOperationException("Select distinct source and target languages with ISO codes.");
         }
@@ -61,6 +95,18 @@ public partial class AutoTranslateViewModel
                 ffmpeg = MkvFolderJob.FindTool("ffmpeg", FfmpegHelper.GetFfmpegLocation()) ??
                     throw new FileNotFoundException("Set up FFmpeg in Subtitle Edit or turn off stream checksums.");
             }
+        }
+
+        if (transcriptLanguage != null)
+        {
+            if (_cancellationTokenSource.IsCancellationRequested)
+            {
+                _cancellationTokenSource.Dispose();
+                _cancellationTokenSource = new CancellationTokenSource();
+            }
+            var options = new MkvQueueSettings(from, to, "transcript", 0, merge, ffmpeg, resume);
+            await run(options, (_, _, _, _) => throw new InvalidOperationException("Translation disabled."), _cancellationTokenSource.Token);
+            return true;
         }
 
         var translator = SelectedAutoTranslator;
