@@ -2,7 +2,7 @@
 
 Translate the embedded subtitles in a folder of MKV files from one window. Pick a source language found in the files, choose a target language and save either SRT files or new MKV copies with a selectable subtitle track. **The original videos stay in place.**
 
-[**Download for Windows x64**](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.0.0/SubtitleEdit-MKV-Queue-v1.0.0-win-x64.zip) · [Release notes and SHA-256](https://github.com/vjekoslavdiklic/subtitleedit/releases/tag/queue-v1.0.0) · [Queue guide](docs/features/translate-mkv-folders.md) · [Upstream project](https://github.com/SubtitleEdit/subtitleedit)
+[**Windows x64 installer**](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.0.0/SubtitleEdit-MKV-Queue-v1.0.0-win-x64-Setup.exe) · [Portable ZIP](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.0.0/SubtitleEdit-MKV-Queue-v1.0.0-win-x64.zip) · [Release notes and SHA-256](https://github.com/vjekoslavdiklic/subtitleedit/releases/tag/queue-v1.0.0) · [Queue guide](docs/features/translate-mkv-folders.md)
 
 This is an independent fork of [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit). **1.0.0** is the version of this fork’s queue release. The standard Subtitle Edit downloads follow the upstream project’s release schedule. Use the build linked above to get **Translate → Translate MKV folders**.
 
@@ -12,11 +12,15 @@ This is an independent fork of [Subtitle Edit](https://github.com/SubtitleEdit/s
 
 ## Get started on Windows
 
-1. Download the Windows x64 ZIP and extract the entire folder somewhere writable. Keep the DLLs beside `SubtitleEdit.exe`. The app includes the .NET runtime and the video player library. Use Windows 10 22H2 or newer.
-2. Set up the tools for your chosen output using the table below. The ZIP leaves these separate so you can use your existing installations.
-3. Launch `SubtitleEdit.exe` and open **Translate → Translate MKV folders**. You can start with an empty editor.
+1. Download **Windows x64 installer** and run `SubtitleEdit-MKV-Queue-v1.0.0-win-x64-Setup.exe` on Windows 10 22H2 or newer. The installer is unsigned. Compare its SHA-256 with the checksum on the release page before running it.
+2. Review the dependency list and click **Install**. Setup downloads the app, installs missing MKVToolNix, FFmpeg and Ollama components, and pulls `qwen3.5:latest` if it is absent. A fresh setup can download about **9 GB**. Allow **16 GB free** and additional space for video copies. [How setup detects tools and handles removal](installer/queue/README.md)
+3. Open **Subtitle Edit MKV Queue** from the Start menu and choose **Translate → Translate MKV folders**. You can start with an empty editor.
 4. Enable **Include subfolders** if needed, then select **Add folder**. Repeat to combine folders. Use **Remove** or **Clear** to change the queue.
 5. Choose **Engine**, **Source language** and **Target language**. Review the file counts, choose your output options and click **Start queue**.
+
+### Portable ZIP and manual setup
+
+If you prefer to manage dependencies yourself, extract the portable ZIP and keep the DLLs beside `SubtitleEdit.exe`. Both versions include the .NET runtime and the video player library. The following table applies to the portable ZIP.
 
 | What you want to do | What you need |
 | --- | --- |
