@@ -166,7 +166,7 @@ internal static class OllamaModel
                 report(attempt == 1 ? "Connecting…" : "Reconnecting, attempt " + attempt + " of 4…", -1);
                 var request = (HttpWebRequest)WebRequest.Create(url);
                 active = request;
-                request.UserAgent = "SubtitleEdit-MKV-Queue-Setup/1.0";
+                request.UserAgent = "SubtitleEdit-MKV-Queue-Setup/1.1";
                 request.Timeout = 300000;
                 request.ReadWriteTimeout = 120000;
                 long offset = File.Exists(path) ? new FileInfo(path).Length : 0;

@@ -1,6 +1,6 @@
-﻿# Subtitle Edit · Audio and MKV transcription and translation
+# Subtitle Edit · Audio and MKV transcription and translation
 
-**Speech-to-text preview** · Open **Translate → Transcribe or translate MKV and audio** to process recordings and videos together. Build [this branch](docs/features/translate-mkv-folders.md#build-and-tools) to try them. The 1.0.0 downloads below contain the earlier translation queue only.
+**Version 1.1.0** · [Download the Windows x64 installer](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.1.0/SubtitleEdit-MKV-Queue-v1.1.0-win-x64-Setup.exe) to set up Whisper Large v3 Turbo and Local Qwen. Open **Translate → Transcribe or translate MKV and audio** to process recordings and videos together.
 
 | Task | Audio file | MKV without subtitles | MKV with subtitles |
 | --- | --- | --- | --- |
@@ -16,13 +16,13 @@ Select **Add folder**, choose a **Task** and confirm the **Source language** spo
 
 [Audio selection, model setup and output examples](docs/features/translate-mkv-folders.md#transcribe-mkvs-without-subtitles)
 
-## Stable release · MKV Translation Queue 1.0.0
+## Windows release · MKV and audio queue 1.1.0
 
 Translate the embedded subtitles in a folder of MKV files from one window. Pick a source language found in the files, choose a target language and save either SRT files or new MKV copies with a selectable subtitle track. **The original videos stay in place.**
 
-[**Windows x64 installer**](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.0.0/SubtitleEdit-MKV-Queue-v1.0.0-win-x64-Setup.exe) · [Portable ZIP](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.0.0/SubtitleEdit-MKV-Queue-v1.0.0-win-x64.zip) · [Release notes and SHA-256](https://github.com/vjekoslavdiklic/subtitleedit/releases/tag/queue-v1.0.0) · [Queue guide](docs/features/translate-mkv-folders.md)
+[**Windows x64 installer**](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.1.0/SubtitleEdit-MKV-Queue-v1.1.0-win-x64-Setup.exe) · [Portable ZIP](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.1.0/SubtitleEdit-MKV-Queue-v1.1.0-win-x64.zip) · [Release notes and SHA-256](https://github.com/vjekoslavdiklic/subtitleedit/releases/tag/queue-v1.1.0) · [Queue guide](docs/features/translate-mkv-folders.md)
 
-This is an independent fork of [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit). **1.0.0** is the version of this fork’s queue release. The standard Subtitle Edit downloads follow the upstream project’s release schedule. Use the build linked above to get **Translate → Translate MKV folders**.
+This is an independent fork of [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit). **1.1.0** is the version of this fork’s queue release. The standard Subtitle Edit downloads follow the upstream project’s release schedule. Use the build linked above to get **Translate → Transcribe or translate MKV and audio**.
 
 ![The MKV queue with six example files, per-file languages, Local Qwen and English to Croatian selected](docs/screenshots/mkv-queue/queue-languages.png)
 
@@ -30,11 +30,11 @@ This is an independent fork of [Subtitle Edit](https://github.com/SubtitleEdit/s
 
 ## Get started on Windows
 
-1. Download **Windows x64 installer** and run `SubtitleEdit-MKV-Queue-v1.0.0-win-x64-Setup.exe` on Windows 10 22H2 or newer. The installer is unsigned. Compare its SHA-256 with the checksum on the release page before running it.
-2. Review the dependency list and click **Install**. Setup downloads the app, installs missing MKVToolNix, FFmpeg and Ollama components, and pulls `qwen3.5:latest` if it is absent. A fresh setup can download about **9 GB**. Allow **16 GB free** and additional space for video copies. [How setup detects tools and handles removal](installer/queue/README.md)
-3. Open **Subtitle Edit MKV Queue** from the Start menu and choose **Translate → Translate MKV folders**. You can start with an empty editor.
+1. Download **Windows x64 installer** and run `SubtitleEdit-MKV-Queue-v1.1.0-win-x64-Setup.exe` on Windows 10 22H2 or newer. The installer is unsigned. Compare its SHA-256 with the checksum on the release page before running it.
+2. Review the dependency list and click **Install**. Setup installs Whisper for CPU and Vulkan with the multilingual **large-v3-turbo** model. It checks the Visual C++ runtime, MKVToolNix, FFmpeg and Ollama, installs missing components and pulls `qwen3.5:latest` if it is absent. A fresh setup can download about **11 GB**. Allow **20 GB free** and additional space for video copies. [How setup detects tools and handles removal](installer/queue/README.md)
+3. Open **Subtitle Edit MKV Queue** from the Start menu and choose **Translate → Transcribe or translate MKV and audio**. You can start with an empty editor.
 4. Enable **Include subfolders** if needed, then select **Add folder**. Repeat to combine folders. Use **Remove** or **Clear** to change the queue.
-5. Choose **Engine**, **Source language** and **Target language**. Review the file counts, choose your output options and click **Start queue**.
+5. Select **Task** and **Source language**. For transcription, choose **Whisper · CPU** or **Whisper · Vulkan** with **large-v3-turbo**. For translation, choose **Engine** and **Target language**. Review the file counts and click **Start queue**.
 
 ### Portable ZIP and manual setup
 
@@ -42,6 +42,7 @@ If you prefer to manage dependencies yourself, extract the portable ZIP and keep
 
 | What you want to do | What you need |
 | --- | --- |
+| Transcribe locally | Install FFmpeg. Use **Download & start** to fetch your selected speech engine and model. |
 | Translate locally with **Local Qwen** | Install [Ollama](https://ollama.com/download/windows), start it and run `ollama pull qwen3.5:latest` once. The model download is separate. |
 | Use a different provider | Select it in **Engine** and configure its model, URL or credentials under **Engine options**. |
 | Save SRT files only | Turn off **Create MKV copies**. A configured translation engine is sufficient. |
@@ -52,11 +53,12 @@ The queue checks Subtitle Edit’s configured FFmpeg location, the app directory
 
 ## What changed from upstream
 
-The fork starts at [Subtitle Edit commit 3f855fb](https://github.com/SubtitleEdit/subtitleedit/tree/3f855fbd88ce2777c33a599286e32da5d80cb5c6). It retains the subtitle editor, existing Auto-translate dialog and Batch Convert. The changes add a dedicated workflow for translating embedded MKV tracks across multiple files.
+The fork starts at [Subtitle Edit commit 3f855fb](https://github.com/SubtitleEdit/subtitleedit/tree/3f855fbd88ce2777c33a599286e32da5d80cb5c6). It retains the subtitle editor, existing Auto-translate dialog and Batch Convert. The changes add a dedicated workflow for transcribing audio, subtitling videos and translating embedded MKV tracks across multiple files.
 
 | Area | Changes in this fork |
 | --- | --- |
-| Main window | **Translate MKV folders** opens a separate queue without replacing the subtitle being edited. The command appears in the desktop Translate menu and native macOS menu. |
+| Main window | **Transcribe or translate MKV and audio** opens a separate queue without replacing the subtitle being edited. The command appears in the desktop Translate menu and native macOS menu. |
+| Speech recognition | Use Whisper or Parakeet on local audio files and MKVs without subtitles. Optionally translate the transcript. Audio files produce timed SRT and plain TXT. |
 | Folder scanning | Add multiple directories, optionally recurse and deduplicate paths. The scanner skips partial MKVs, hidden and system entries, reparse points and nested folders named for the current output language. |
 | Track inventory | Read the MKV headers before translation. Show each file’s languages, including untagged, forced, commentary and image tracks. Read Matroska IETF language tags as well as older three-letter codes to distinguish regional and script variants. |
 | Language selection | The source dropdown counts files containing each eligible language, once per file even if there are multiple tracks. The target dropdown follows the active engine. A missing source is visible before starting. |
@@ -65,7 +67,7 @@ The fork starts at [Subtitle Edit commit 3f855fb](https://github.com/SubtitleEdi
 | Recovery | Process one file at a time with cue progress, pause, checkpoints, retry messages and separate completed, skipped and failed counts. A failed file does not prevent later files from running. |
 | Output | Write UTF-8 SRT files. Optionally add a non-default, non-forced subtitle track to a temporary MKV, verify it, then move it to the final name. Keep the original file and its existing tracks. |
 
-[Compare the source changes](https://github.com/vjekoslavdiklic/subtitleedit/compare/3f855fbd88ce2777c33a599286e32da5d80cb5c6...7fd625a011878b0211b7879b5136c313d931520d) · [Original README](https://github.com/SubtitleEdit/subtitleedit/blob/3f855fbd88ce2777c33a599286e32da5d80cb5c6/README.md)
+[Compare the source changes](https://github.com/vjekoslavdiklic/subtitleedit/compare/3f855fbd88ce2777c33a599286e32da5d80cb5c6...queue-v1.1.0) · [Original README](https://github.com/SubtitleEdit/subtitleedit/blob/3f855fbd88ce2777c33a599286e32da5d80cb5c6/README.md)
 
 ## Choose an engine and language pair
 

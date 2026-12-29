@@ -1,6 +1,6 @@
 # Transcribe or translate MKV and audio
 
-Open **Translate → Transcribe or translate MKV and audio** in this branch. The queue works with an empty editor and leaves your open subtitle and original media in place. The stable 1.0.0 downloads predate the speech features.
+Open **Translate → Transcribe or translate MKV and audio** in Subtitle Edit MKV Queue 1.1.0. The queue works with an empty editor and leaves your open subtitle and original media in place.
 
 ## Transcribe audio files
 
@@ -20,11 +20,11 @@ With Croatian translation enabled, `Croatian/Subtitles/` receives both the Engli
 
 ## Transcribe MKVs without subtitles
 
-These tasks are available on the `feature/mkv-speech-to-text` branch. The existing 1.0.0 installer and ZIP predate this feature.
+The [Windows installer](../../installer/queue/README.md) sets up **Whisper · CPU** and **Whisper · Vulkan** with **large-v3-turbo**. Use CPU on systems without a compatible GPU driver.
 
 1. Open **Translate → Transcribe or translate MKV and audio** and add a folder. A file with zero embedded subtitle tracks shows **No subtitles** and its audio languages. Hover over the row’s language list for audio numbers, track names and tags.
 2. Select **Transcribe only** for subtitles in the spoken language. Select **Transcribe + translate** to use an existing translation engine after speech recognition. The combined task can handle a folder containing both subtitled and unsubtitled videos. Files with any subtitle track, including image, forced or commentary tracks, never go through speech recognition. External sidecars and text burnt into the picture are outside this check.
-3. Choose **Local speech engine** and **Speech model**. Whisper on the CPU with multilingual **base** is a starting point. Windows also offers Whisper cuBLAS and Vulkan. Models marked **.en** are for English. Parakeet uses the multilingual TDT 0.6B v3 models in CrispASR. These engines have different language lists. **Download & start** uses Subtitle Edit’s download dialogs for missing components. Installed models can be reused. No separate Python installation is needed.
+3. Choose **Local speech engine** and **Speech model**. For a smaller model, try multilingual **base**. Windows also offers Whisper cuBLAS and Vulkan. Models marked **.en** are for English. Parakeet uses the multilingual TDT 0.6B v3 models in CrispASR. These engines have different language lists. **Download & start** uses Subtitle Edit’s download dialogs for missing components. Installed models can be reused. No separate Python installation is needed.
 4. Check **Source language** against the spoken audio. The list prioritizes languages found in the files. A language tag can be wrong. This is a fixed language choice for the queue, so group files by spoken language. **Auto · match language** looks for a matching dialogue track and allows a single untagged dialogue track. If the tags are wrong or there are several untagged tracks, select **Audio 1**, **Audio 2** or another position. This overrides tags across the queue. Audio numbers count only audio tracks, starting at one.
 5. For **Transcribe + translate**, select the translation engine and a different target language. Speech recognition runs locally. A remote translation provider receives the subtitle text. **Transcribe only** requires no translation account, LLM or Ollama.
 6. Install or configure FFmpeg for audio extraction, even if stream verification is off. Leave **Create MKV copies** enabled to add one selectable subtitle track with MKVToolNix, or disable it for SRT files only. Start the queue and review the transcript for names, silence and timing.

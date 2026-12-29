@@ -17,7 +17,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Ollama helper build failed.' }
 & $Iscc /Qp "/DBuildDir=$out" (Join-Path $PSScriptRoot 'QueueSetup.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
 
-$file = Get-Item -LiteralPath (Join-Path $out 'SubtitleEdit-MKV-Queue-v1.0.0-win-x64-Setup.exe')
+$file = Get-Item -LiteralPath (Join-Path $out 'SubtitleEdit-MKV-Queue-v1.1.0-win-x64-Setup.exe')
 $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 "$sha  $($file.Name)" | Set-Content -LiteralPath "$($file.FullName).sha256" -Encoding ascii
 Write-Output $file.FullName
