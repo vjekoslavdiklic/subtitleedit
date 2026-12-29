@@ -44,6 +44,7 @@
         DefaultDuration = 0x23E383,
         Name = 0x536E,
         Language = 0x22B59C,
+        LanguageIetf = 0x22B59D,
         CodecId = 0x86,
         CodecPrivate = 0x63A2,
         Video = 0xE0,

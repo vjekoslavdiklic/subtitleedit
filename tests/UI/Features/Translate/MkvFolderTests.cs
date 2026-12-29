@@ -1,0 +1,173 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Nikse.SubtitleEdit.Core.Common;
+using Nikse.SubtitleEdit.Core.ContainerFormats.Matroska;
+using Nikse.SubtitleEdit.Features.Shared;
+using Nikse.SubtitleEdit.Features.Translate;
+using Nikse.SubtitleEdit.Features.Translate.LlamaCppAdvanced;
+using Nikse.SubtitleEdit.Logic;
+using Nikse.SubtitleEdit.Logic.Media;
+using Nikse.SubtitleEdit.UiLogic.AutoTranslate;
+using Nikse.SubtitleEdit.UiLogic.Translate.LlamaCppAdvanced;
+using System.Text.Json;
+
+namespace UITests.Features.Translate;
+
+public class MkvFolderTests : TestWithFreshSettings
+{
+    private sealed class NullServiceProvider : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => null;
+    }
+
+    private static MkvQueueSettings Settings => new("en", "hr", "test", 0, null, null, true);
+
+    [Fact]
+    public void ReadsBothFfmpegStreamHashFormatsAndRejectsBadOutput()
+    {
+        var hash = new string('b', 64);
+        Assert.Equal([hash], MkvFolderJob.ParseHashes($"0,v,SHA256={hash}\r\n"));
+        Assert.Equal([hash], MkvFolderJob.ParseHashes($"#version: 2\n#codec_id 0: ass\n0,  1234, {hash}\n"));
+        Assert.Throws<InvalidDataException>(() => MkvFolderJob.ParseHashes("#version: 2\n"));
+        Assert.Throws<InvalidDataException>(() => MkvFolderJob.ParseHashes("0,v,SHA256=bad"));
+    }
+
+    [Fact]
+    public void LocalRequestPreservesBatchSchemaAndAllowsExplicitOverrides()
+    {
+        var json = LlamaCppAdvancedClient.ToNativeOllama("""
+            {"model":"qwen3.5:latest","messages":[],"stream":true,"max_tokens":250,"temperature":0.2,
+             "response_format":{"type":"json_schema","json_schema":{"schema":{"type":"object"}}}}
+            """);
+        using var request = JsonDocument.Parse(json);
+        var root = request.RootElement;
+        Assert.False(root.GetProperty("think").GetBoolean());
+        Assert.Equal("object", root.GetProperty("format").GetProperty("type").GetString());
+        var options = root.GetProperty("options");
+        Assert.Equal(4096, options.GetProperty("num_ctx").GetInt32());
+        Assert.Equal(250, options.GetProperty("num_predict").GetInt32());
+        Assert.Equal(0.2, options.GetProperty("temperature").GetDouble());
+
+        var custom = LlamaCppAdvancedClient.ToNativeOllama("""{"think":true,"options":{"num_ctx":8192}}""");
+        using var overrides = JsonDocument.Parse(custom);
+        Assert.Equal(8192, overrides.RootElement.GetProperty("options").GetProperty("num_ctx").GetInt32());
+        Assert.True(overrides.RootElement.GetProperty("think").GetBoolean());
+    }
+
+    [AvaloniaFact]
+    public void PresetIsOptionalAndLanguagesRemainEditable()
+    {
+        var vm = new AutoTranslateViewModel(new WindowService(new NullServiceProvider()), new FolderHelper());
+        vm.Initialize(new Subtitle());
+        var window = new MkvFolderWindow(vm);
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var preset = window.GetVisualDescendants().OfType<Button>().Single(b => b.Content?.ToString()?.Contains("English → Croatian") == true);
+            preset.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsType<OllamaAdvancedTranslate>(vm.SelectedAutoTranslator);
+            Assert.Equal(OllamaAdvancedTranslate.DefaultUrl, vm.ApiUrlText);
+            Assert.Equal("qwen3.5:latest", vm.ModelText);
+            Assert.Equal("en", MkvFolderJob.Language(vm.SelectedSourceLanguage));
+            Assert.Equal("hr", MkvFolderJob.Language(vm.SelectedTargetLanguage));
+            var prompt = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Text?.Contains("ijekavicom") == true);
+            vm.SelectedSourceLanguage = AutoTranslateViewModel.FindLanguage(vm.SourceLanguages, "ja");
+            vm.SelectedTargetLanguage = AutoTranslateViewModel.FindLanguage(vm.TargetLanguages, "de");
+            vm.UseLocalQwen();
+            Assert.Equal("ja", MkvFolderJob.Language(vm.SelectedSourceLanguage));
+            Assert.Equal("de", MkvFolderJob.Language(vm.SelectedTargetLanguage));
+            Assert.True(string.IsNullOrEmpty(prompt.Text));
+            Assert.All(ChatGptTranslate.ListLanguages(), pair => Assert.NotNull(MkvFolderJob.Language(pair)));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Theory]
+    [InlineData("fre", "fr")]
+    [InlineData("deu", "de")]
+    [InlineData("ger", "de")]
+    [InlineData("zh_Hant", "zh-Hant")]
+    [InlineData("hrv", "hr")]
+    [InlineData("pt-BR", "pt-BR")]
+    [InlineData("bjn-Arab", "bjn-Arab")]
+    [InlineData("und", null)]
+    [InlineData("../bad", null)]
+    public void ResolvesTrackLanguages(string code, string? expected) => Assert.Equal(expected, MkvFolderJob.Language(code));
+
+    [Fact]
+    public void AutoSelectionPrefersDialogueOverSdhForcedAndShortTracks()
+    {
+        static (MatroskaTrackInfo Track, Subtitle Subtitle) Make(int n, int count, string name)
+        {
+            var sub = new Subtitle();
+            for (var i = 0; i < count; i++)
+            {
+                sub.Paragraphs.Add(new Paragraph("Hello", i * 2000, i * 2000 + 1000));
+            }
+            return (new MatroskaTrackInfo { TrackNumber = n, CodecId = "S_TEXT/UTF8", Language = "eng", IsSubtitle = true, Name = name }, sub);
+        }
+        var candidates = new[] { Make(1, 25, "English SDH"), Make(2, 20, "Dialogue"), Make(3, 3, ""), Make(4, 30, "Forced") };
+        Assert.Equal(2, MkvFolderJob.SelectTrack(candidates.Where(c => MkvFolderJob.IsSource(c.Track, Settings)))?.Track);
+        var track = candidates[0].Track;
+        track.LanguageIetf = "fr-CA";
+        Assert.False(MkvFolderJob.IsSource(track, Settings));
+        Assert.True(MkvFolderJob.IsSource(track, Settings with { Source = "fr" }));
+        Assert.True(MkvFolderJob.IsSource(track, Settings with { Track = 1 }));
+        track.CodecId = "S_HDMV/PGS";
+        Assert.False(MkvFolderJob.IsSource(track, Settings with { Track = 1 }));
+    }
+
+    [Fact]
+    public async Task ResumesAndNeverOverwritesExistingOutput()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(folder.FullName, "sample.MKV");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Files", "sample_MKV_SRT.mkv"), file);
+            var options = Settings with { Track = 2, Target = "de", Source = "ja" };
+            await Assert.ThrowsAsync<OperationCanceledException>(() => MkvFolderJob.RunAsync(file, options, (rows, start, save, _) =>
+            {
+                Assert.Equal(0, start);
+                rows[0].TranslatedText = "Guten Tag!";
+                save(1);
+                throw new OperationCanceledException();
+            }, _ => { }, CancellationToken.None));
+
+            var result = await MkvFolderJob.RunAsync(file, options, (rows, start, save, _) =>
+            {
+                Assert.Equal(1, start);
+                Assert.Equal("Guten Tag!", rows[0].TranslatedText);
+                foreach (var row in rows.Skip(start))
+                {
+                    row.TranslatedText = "Tschüss!";
+                }
+                save(rows.Count);
+                return Task.CompletedTask;
+            }, _ => { }, CancellationToken.None);
+            Assert.Equal("Completed", result);
+            var output = Path.Combine(folder.FullName, "German", "Subtitles", "sample.de.srt");
+            Assert.Contains("Guten Tag!", File.ReadAllText(output));
+            Assert.Empty(folder.GetFiles("*.progress.json", SearchOption.AllDirectories));
+            File.WriteAllText(output, "Hand edited");
+            Assert.StartsWith("Skipped", await MkvFolderJob.RunAsync(file, options, (_, _, _, _) => throw new Exception(),
+                _ => { }, CancellationToken.None));
+            Assert.Equal("Hand edited", File.ReadAllText(output));
+            File.Copy(file, Path.Combine(folder.FullName, "German", "sample.mkv"));
+            File.Copy(file, Path.Combine(folder.FullName, "sample.partial.mkv"));
+            Assert.Equal([file], MkvFolderJob.Enumerate(folder.FullName, true, "German"));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+}

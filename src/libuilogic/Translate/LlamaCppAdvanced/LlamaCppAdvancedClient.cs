@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Nikse.SubtitleEdit.Core.Common;
 using Nikse.SubtitleEdit.UiLogic.Http;
 
@@ -75,6 +76,7 @@ public class LlamaCppAdvancedClient : IDisposable
     /// <see cref="PostWithReasoningRoomAsync"/>), as there is no thinking switch to send.
     /// </summary>
     public bool LlamaCppExtensions { get; set; } = true;
+    internal bool NativeOllama { get; set; }
 
     /// <summary>
     /// True when the last reply ended on the token limit ("finish_reason": "length") and the
@@ -444,9 +446,38 @@ public class LlamaCppAdvancedClient : IDisposable
     /// with a different response format. A user cancellation propagates as
     /// <see cref="OperationCanceledException"/> instead.
     /// </summary>
+    // The local queue preset uses /api/chat to bound the context on machines where
+    // the OpenAI-compatible endpoint allocates the model's full context window.
+    internal static string ToNativeOllama(string json)
+    {
+        var body = JsonNode.Parse(json)!.AsObject();
+        var options = body["options"] as JsonObject ?? new JsonObject();
+        options["num_ctx"] ??= 4096;
+        foreach (var key in new[] { "temperature", "top_p", "top_k", "repeat_penalty", "seed", "stop", "max_tokens" })
+        {
+            if (body.Remove(key, out var value))
+            {
+                options[key == "max_tokens" ? "num_predict" : key] ??= value;
+            }
+        }
+        body["options"] ??= options;
+        body["think"] ??= false;
+        body.Remove("cache_prompt");
+        body.Remove("chat_template_kwargs");
+        if (body.Remove("response_format", out var format))
+        {
+            body["format"] = format?["json_schema"]?["schema"]?.DeepClone() ?? JsonValue.Create("json");
+        }
+        return body.ToJsonString();
+    }
+
     private async Task<(bool ok, bool stalled, bool isAssembledContent, string body, string reasoning, int status)> PostAsync(string url, string json, CancellationToken cancellationToken)
     {
         ReplyRanOutWhileReasoning = false;
+        if (NativeOllama)
+        {
+            json = ToNativeOllama(json);
+        }
         using var overall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         overall.CancelAfter(TotalTimeout);
         try
@@ -500,6 +531,29 @@ public class LlamaCppAdvancedClient : IDisposable
                 }
 
                 idle.CancelAfter(IdleTimeout);
+                if (NativeOllama)
+                {
+                    if (string.IsNullOrWhiteSpace(line))
+                    {
+                        continue;
+                    }
+                    using var document = JsonDocument.Parse(line);
+                    var chunk = document.RootElement;
+                    if (chunk.TryGetProperty("error", out var error))
+                    {
+                        return (false, false, false, error.ToString(), string.Empty, 0);
+                    }
+                    if (chunk.TryGetProperty("message", out var message))
+                    {
+                        assembled.Append(GetStringOrEmpty(message, "content"));
+                        reasoning.Append(GetStringOrEmpty(message, "thinking"));
+                    }
+                    if (chunk.TryGetProperty("done", out var done) && done.ValueKind == JsonValueKind.True)
+                    {
+                        return (true, false, true, assembled.ToString(), reasoning.ToString(), (int)result.StatusCode);
+                    }
+                    continue;
+                }
                 if (!line.StartsWith("data:", StringComparison.Ordinal))
                 {
                     // Not SSE (a proxy or server that ignored "stream") - keep the raw body so it

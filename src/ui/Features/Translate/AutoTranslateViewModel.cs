@@ -1703,7 +1703,7 @@ public partial class AutoTranslateViewModel : ObservableObject
             or LlamaCppTranslate or OllamaTranslate or LmStudioTranslate or AdvancedTranslatorBase;
     }
 
-    private async Task<bool> StartTranslation(IAutoTranslator translator)
+    private async Task<bool> StartTranslation(IAutoTranslator translator, Func<TranslationPair, TranslationPair, CancellationToken, Task>? folderRun = null)
     {
         _abort = false;
         _translationFailed = false;
@@ -1819,6 +1819,21 @@ public partial class AutoTranslateViewModel : ObservableObject
         }
 
         RememberLanguageCodes(sourceLanguage, targetLanguage);
+
+        if (folderRun != null)
+        {
+            try
+            {
+                await folderRun(sourceLanguage, targetLanguage, _cancellationTokenSource.Token);
+                return true;
+            }
+            finally
+            {
+                _translationInProgress = false;
+                IsTranslateEnabled = true;
+                IsProgressEnabled = false;
+            }
+        }
 
         // do translation in background
 #pragma warning disable CS4014
@@ -2041,6 +2056,11 @@ public partial class AutoTranslateViewModel : ObservableObject
                 }
 
                 var translatedCount = await advancedTranslator.TranslateBatchAsync(rows, index, sourceLanguage.Code, targetLanguage.Code, ApplyRowUpdateOnUiThread, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (translatedCount <= 0)
+                {
+                    throw new InvalidOperationException($"No translation for line {index + 1}.");
+                }
                 completedRows.AddRange(rows.Skip(index).Take(translatedCount));
                 index += translatedCount;
 

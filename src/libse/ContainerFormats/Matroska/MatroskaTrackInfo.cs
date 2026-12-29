@@ -17,6 +17,7 @@ namespace Nikse.SubtitleEdit.Core.ContainerFormats.Matroska
         internal byte[] CodecPrivateRaw { get; set; }
         public int DefaultDuration { get; set; }
         public string Language { get; set; }
+        public string LanguageIetf { get; set; }
         public string Name { get; set; }
 
         /// <summary>

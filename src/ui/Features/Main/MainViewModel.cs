@@ -15672,6 +15672,15 @@ public partial class MainViewModel :
     }
 
     [RelayCommand]
+    private async Task ShowTranslateMkvFolder()
+    {
+        if (Window != null)
+        {
+            await ShowDialogAsync<MkvFolderWindow, AutoTranslateViewModel>(vm => vm.Initialize(new Subtitle()));
+        }
+    }
+
+    [RelayCommand]
     private async Task ShowAutoTranslate()
     {
         if (Window == null)

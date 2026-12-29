@@ -2,6 +2,8 @@
 
 The subtitle editor :)
 
+This fork adds **Translate → Translate MKV folders**. Queue one or more folders, choose any supported language pair and translation engine, and save translated subtitles as SRT files or as new tracks in verified MKV copies. [Setup and usage](docs/features/translate-mkv-folders.md)
+
 ---
 
 ## 🌐 Documentation & FAQ

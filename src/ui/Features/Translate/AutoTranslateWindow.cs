@@ -163,7 +163,7 @@ public class AutoTranslateWindow : Window
     /// Engine (with its update button), source language, swap, target language, and the
     /// translate settings on the right.
     /// </summary>
-    private static Border BuildToolbar(AutoTranslateViewModel vm)
+    internal static Border BuildToolbar(AutoTranslateViewModel vm)
     {
         var engineLabel = EditorChrome.MakeDimLabel(Se.Language.General.Engine, new Thickness(4, 0, 0, 0));
 
@@ -241,7 +241,7 @@ public class AutoTranslateWindow : Window
     /// llama.cpp model/server buttons. Each piece shows only for the engines that use it, and the
     /// whole strip goes away for engines without settings (Google Translate V1, ...).
     /// </summary>
-    private static Border BuildEngineSettingsStrip(AutoTranslateViewModel vm)
+    internal static Border BuildEngineSettingsStrip(AutoTranslateViewModel vm)
     {
         var buttonDownloadCrispAsr = Flat(UiUtil.MakeButton(string.Empty, vm.DownloadCrispAsrCommand)
             .WithIconLeftBindText(IconNames.Download, nameof(vm.CrispAsrDownloadButtonText)));
@@ -461,7 +461,7 @@ public class AutoTranslateWindow : Window
         return pill;
     }
 
-    private static Control BuildDictionaryToolbar(AutoTranslateViewModel vm)
+    internal static Control BuildDictionaryToolbar(AutoTranslateViewModel vm)
     {
         var language = Se.Language.Translate;
         var toggle = new ToggleSwitch { OnContent = null, OffContent = null, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };

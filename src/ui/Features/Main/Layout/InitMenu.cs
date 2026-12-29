@@ -1015,6 +1015,11 @@ public static class InitMenu
                 },
                 new MenuItem
                 {
+                    Header = l.TranslateMkvFolder,
+                    Command = vm.ShowTranslateMkvFolderCommand,
+                },
+                new MenuItem
+                {
                     Header = l.TranslateViaCopyPaste,
                     Command = vm.ShowTranslateViaCopyPasteCommand,
                 },

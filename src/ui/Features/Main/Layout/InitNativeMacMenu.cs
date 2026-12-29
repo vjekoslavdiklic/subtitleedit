@@ -539,6 +539,7 @@ public static class InitNativeMacMenu
         // ── Translate ─────────────────────────────────────────────────────────
         var translateItems = new NativeMenu();
         translateItems.Items.Add(Item(Clean(l.AutoTranslate), v => v.ShowAutoTranslateCommand));
+        translateItems.Items.Add(Item(Clean(l.TranslateMkvFolder), v => v.ShowTranslateMkvFolderCommand));
         translateItems.Items.Add(Item(Clean(l.TranslateViaCopyPaste), v => v.ShowTranslateViaCopyPasteCommand));
 
         // ── Options ───────────────────────────────────────────────────────────

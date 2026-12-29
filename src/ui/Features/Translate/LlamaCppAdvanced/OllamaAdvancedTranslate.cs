@@ -29,8 +29,15 @@ public class OllamaAdvancedTranslate : AdvancedTranslatorBase
     /// </summary>
     public const string DefaultUrl = "http://localhost:11434/v1/chat/completions";
 
+    internal bool LocalQueuePreset { get; set; }
+    protected override bool UseNativeOllama => LocalQueuePreset;
+
     protected override string GetApiUrl()
     {
+        if (LocalQueuePreset)
+        {
+            return "http://localhost:11434/api/chat";
+        }
         return AutoTranslateUrl.Complete(Se.Settings.AutoTranslate.OllamaAdvancedUrl, DefaultUrl);
     }
 

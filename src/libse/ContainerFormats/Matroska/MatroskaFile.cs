@@ -398,6 +398,7 @@ namespace Nikse.SubtitleEdit.Core.ContainerFormats.Matroska
             var trackNumber = 0;
             string name = string.Empty;
             string language = "eng"; // default value
+            string languageIetf = string.Empty;
             string codecId = string.Empty;
             byte[] codecPrivateRaw = null;
             int contentCompressionAlgorithm = -1;
@@ -428,6 +429,9 @@ namespace Nikse.SubtitleEdit.Core.ContainerFormats.Matroska
                         break;
                     case ElementId.Language:
                         language = ReadString(element.DataSize, Encoding.ASCII);
+                        break;
+                    case ElementId.LanguageIetf:
+                        languageIetf = ReadString(element.DataSize, Encoding.ASCII);
                         break;
                     case ElementId.CodecId:
                         codecId = ReadString(element.DataSize, Encoding.ASCII);
@@ -478,6 +482,7 @@ namespace Nikse.SubtitleEdit.Core.ContainerFormats.Matroska
                 IsAudio = isAudio,
                 IsSubtitle = isSubtitle,
                 Language = language,
+                LanguageIetf = languageIetf,
                 CodecId = codecId,
                 CodecPrivateRaw = codecPrivateRaw,
                 Name = name,

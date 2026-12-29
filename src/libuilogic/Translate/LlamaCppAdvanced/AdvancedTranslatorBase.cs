@@ -31,6 +31,9 @@ public abstract class AdvancedTranslatorBase : IAutoTranslator, IBatchContextTra
     /// </summary>
     public virtual SeLlamaCppAdvanced Settings { get; set; } = new();
 
+    /// <summary>Optional instructions for this run only. Does not change saved profiles.</summary>
+    public string AdditionalInstructions { get; set; } = string.Empty;
+
     /// <summary>The chat-completions endpoint to call (read per request, after any server startup).</summary>
     protected abstract string GetApiUrl();
 
@@ -45,6 +48,7 @@ public abstract class AdvancedTranslatorBase : IAutoTranslator, IBatchContextTra
     /// such as a hosted provider (read per request; see <see cref="LlamaCppAdvancedClient.LlamaCppExtensions"/>).
     /// </summary>
     protected virtual bool UsesLlamaCppExtensions => true;
+    protected virtual bool UseNativeOllama => false;
 
     /// <summary>
     /// The endpoint, model and key a run would use, for a one-off request to the same server, such
@@ -317,10 +321,17 @@ public abstract class AdvancedTranslatorBase : IAutoTranslator, IBatchContextTra
         var url = GetApiUrl();
         client.ApiKey = GetApiKey();
         client.LlamaCppExtensions = UsesLlamaCppExtensions;
+        client.NativeOllama = UseNativeOllama;
 
         // The "codes" this engine receives are English language names (ListLanguages puts the
         // name in TranslationPair.Code), which is what the prompt expects.
-        var systemPrompt = LlamaCppAdvancedProtocol.BuildSystemPrompt(sourceLanguageCode, targetLanguageCode, Settings);
+        var promptSettings = Settings;
+        if (!string.IsNullOrWhiteSpace(AdditionalInstructions))
+        {
+            var prompt = string.IsNullOrWhiteSpace(Settings.Prompt) ? LlamaCppAdvancedProtocol.DefaultPrompt : Settings.Prompt;
+            promptSettings = Settings with { Prompt = prompt + "\n" + AdditionalInstructions.Trim() };
+        }
+        var systemPrompt = LlamaCppAdvancedProtocol.BuildSystemPrompt(sourceLanguageCode, targetLanguageCode, promptSettings);
         var userContent = LlamaCppAdvancedProtocol.BuildUserContent(history, lines, following);
         var responseFormat = LlamaCppAdvancedProtocol.BuildResponseFormatJson(lines);
 

@@ -2,6 +2,8 @@
 
 Automatically translate subtitles using various translation engines and AI services.
 
+For embedded subtitles across multiple files, see [Translate MKV folders](translate-mkv-folders.md).
+
 - **Menu:** Translate → Auto-translate...
 
 <!-- Screenshot: Auto translate window -->
