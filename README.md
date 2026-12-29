@@ -1,98 +1,129 @@
-﻿# <img src="src/ui/Assets/SE.png" alt="" width="32" height="32"> Subtitle Edit
+﻿# Subtitle Edit · MKV Translation Queue
 
-The subtitle editor :)
+Translate the embedded subtitles in a folder of MKV files from one window. Pick a source language found in the files, choose a target language and save either SRT files or new MKV copies with a selectable subtitle track. **The original videos stay in place.**
 
-This fork adds **Translate → Translate MKV folders**. Queue one or more folders, choose any supported language pair and translation engine, and save translated subtitles as SRT files or as new tracks in verified MKV copies. [Setup and usage](docs/features/translate-mkv-folders.md)
+[**Download for Windows x64**](https://github.com/vjekoslavdiklic/subtitleedit/releases/download/queue-v1.0.0/SubtitleEdit-MKV-Queue-v1.0.0-win-x64.zip) · [Release notes and SHA-256](https://github.com/vjekoslavdiklic/subtitleedit/releases/tag/queue-v1.0.0) · [Queue guide](docs/features/translate-mkv-folders.md) · [Upstream project](https://github.com/SubtitleEdit/subtitleedit)
 
----
+This is an independent fork of [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit). **1.0.0** is the version of this fork’s queue release. The standard Subtitle Edit downloads follow the upstream project’s release schedule. Use the build linked above to get **Translate → Translate MKV folders**.
 
-## 🌐 Documentation & FAQ
-https://subtitleedit.github.io/subtitleedit/
+![The MKV queue with six example files, per-file languages, Local Qwen and English to Croatian selected](docs/screenshots/mkv-queue/queue-languages.png)
 
----
+*The queue found English dialogue in five of six example files. Each row shows all subtitle languages already present. Hover over the language list to see track numbers, names and types.*
 
-## 🚀 Automated Builds
-You can find the latest cross-platform builds here:  
-👉 [Releases](https://github.com/SubtitleEdit/subtitleedit/releases)
+## Get started on Windows
 
----
+1. Download the Windows x64 ZIP and extract the entire folder somewhere writable. Keep the DLLs beside `SubtitleEdit.exe`. The app includes the .NET runtime and the video player library. Use Windows 10 22H2 or newer.
+2. Set up the tools for your chosen output using the table below. The ZIP leaves these separate so you can use your existing installations.
+3. Launch `SubtitleEdit.exe` and open **Translate → Translate MKV folders**. You can start with an empty editor.
+4. Enable **Include subfolders** if needed, then select **Add folder**. Repeat to combine folders. Use **Remove** or **Clear** to change the queue.
+5. Choose **Engine**, **Source language** and **Target language**. Review the file counts, choose your output options and click **Start queue**.
 
-## 💻 System Requirements
+| What you want to do | What you need |
+| --- | --- |
+| Translate locally with **Local Qwen** | Install [Ollama](https://ollama.com/download/windows), start it and run `ollama pull qwen3.5:latest` once. The model download is separate. |
+| Use a different provider | Select it in **Engine** and configure its model, URL or credentials under **Engine options**. |
+| Save SRT files only | Turn off **Create MKV copies**. A configured translation engine is sufficient. |
+| Add a track to a new MKV | Install [MKVToolNix](https://mkvtoolnix.download/downloads.html) for `mkvmerge.exe`. Allow enough free space for the new videos. |
+| Compare the original streams | Install [FFmpeg](https://ffmpeg.org/download.html) for `ffmpeg.exe`. **Verify streams with FFmpeg** is on by default. You can disable this extra check. |
 
-### Windows
-- Minimum: Windows 10 version 22H2 (build 19045) or newer, fully updated. Older Windows 10 builds (2004/20H2/21H1/21H2) are end-of-life and may fail to start with a .NET runtime error (`0x80131506`).
+The queue checks Subtitle Edit’s configured FFmpeg location, the app directory, `tools`, `tools/mkvtoolnix`, the standard Windows MKVToolNix installation and the executable search path. For a portable setup, create a `tools` folder next to `SubtitleEdit.exe` and put the tools and any required runtime files there.
 
-### macOS
+## What changed from upstream
 
-- **Minimum macOS version**: 13 (Ventura) or newer on Apple Silicon (arm64), 12 (Monterey) or newer on Intel (x64). The bundled Apple Silicon ffmpeg needs macOS 13.
-- **Recommended**: macOS 14 (Sonoma) or newer - the oldest macOS that .NET 10 is supported on. Subtitle Edit still starts on older versions, but that combination is not one the .NET runtime is tested against.
-- The `.dmg` is self-contained: `libmpv` and `ffmpeg` are bundled inside `Subtitle Edit.app`, so no MacPorts or Homebrew install is required.
+The fork starts at [Subtitle Edit commit 3f855fb](https://github.com/SubtitleEdit/subtitleedit/tree/3f855fbd88ce2777c33a599286e32da5d80cb5c6). It retains the subtitle editor, existing Auto-translate dialog and Batch Convert. The changes add a dedicated workflow for translating embedded MKV tracks across multiple files.
 
-#### Installing Subtitle Edit on macOS
+| Area | Changes in this fork |
+| --- | --- |
+| Main window | **Translate MKV folders** opens a separate queue without replacing the subtitle being edited. The command appears in the desktop Translate menu and native macOS menu. |
+| Folder scanning | Add multiple directories, optionally recurse and deduplicate paths. The scanner skips partial MKVs, hidden and system entries, reparse points and nested folders named for the current output language. |
+| Track inventory | Read the MKV headers before translation. Show each file’s languages, including untagged, forced, commentary and image tracks. Read Matroska IETF language tags as well as older three-letter codes to distinguish regional and script variants. |
+| Language selection | The source dropdown counts files containing each eligible language, once per file even if there are multiple tracks. The target dropdown follows the active engine. A missing source is visible before starting. |
+| Translation | One engine dropdown includes **Local Qwen** and the existing Auto-translate providers. The queue reuses their settings, batching, retries, formatting and optional dictionary replacements. A batch that returns no progress stops with an error. |
+| Local inference | A native Ollama streaming client supports structured JSON responses, a bounded context and configurable thinking. Local Qwen uses its own local endpoint and preserves the separate Ollama advanced URL and key. |
+| Recovery | Process one file at a time with cue progress, pause, checkpoints, retry messages and separate completed, skipped and failed counts. A failed file does not prevent later files from running. |
+| Output | Write UTF-8 SRT files. Optionally add a non-default, non-forced subtitle track to a temporary MKV, verify it, then move it to the final name. Keep the original file and its existing tracks. |
 
-As of **v5.2.0**, the `.dmg` is signed with an Apple Developer ID and notarized by Apple, so it opens normally — no Terminal quarantine-removal step is needed:
+[Compare the source changes](https://github.com/vjekoslavdiklic/subtitleedit/compare/3f855fbd88ce2777c33a599286e32da5d80cb5c6...7fd625a011878b0211b7879b5136c313d931520d) · [Original README](https://github.com/SubtitleEdit/subtitleedit/blob/3f855fbd88ce2777c33a599286e32da5d80cb5c6/README.md)
 
-1. **Download** and **double-click** the `.dmg` file to mount it.
-2. In the window that appears, **drag `Subtitle Edit.app` into your `Applications` folder**.
-3. Open **Subtitle Edit** from Applications (or Launchpad).
+## Choose an engine and language pair
 
-### Linux
+**Local Qwen** is selected when the queue opens. The source and target can be any distinct languages that the engine supports and the queue can map to language tags. English to Croatian is one example. You can also use engines such as ChatGPT, OpenAI-compatible servers, Gemini, Anthropic, DeepSeek, Groq, OpenRouter, LM Studio, llama.cpp, DeepL or the other providers available in [Auto-translate](docs/features/auto-translate.md).
 
-#### Flatpak (any distribution)
+![Expanded engine options showing the Qwen model, advanced settings, dictionary switch, track override and Croatian instructions](docs/screenshots/mkv-queue/queue-options.png)
 
-A Flatpak package is available from the [Releases](https://github.com/SubtitleEdit/subtitleedit/releases) page. It bundles all required dependencies (mpv, ffmpeg) — no separate installation needed.
+**Engine options** opens when you switch engines and can be collapsed again. The controls depend on the provider. Advanced engines support batch size, context, glossary, prompt and sampling settings. Extra instructions are kept separately by target language while the queue is open.
 
-```bash
-flatpak install SubtitleEdit-linux-x64.flatpak
-flatpak run dk.nikse.subtitleedit
+- **Local Qwen** starts with `qwen3.5:latest` on `http://localhost:11434/api/chat`. The defaults are a 4,096-token context and thinking off. To change them, use the advanced request JSON field, for example `{"options":{"num_ctx":8192},"think":false}`.
+- **Ollama advanced** is the choice for a custom server, URL or API key. Other engines retain their own configuration.
+- **Croatian** loads an editable prompt on advanced engines that asks for standard Croatian, Latin script, ijekavian forms and natural dialogue. Switching targets removes those instructions from the active prompt. Review the translation for names, tone and terminology.
+
+### How the queue picks a track
+
+Automatic selection considers tagged SubRip, ASS, SSA and WebVTT text tracks. It filters out forced, signs-only and commentary tracks, drops very short candidates and prefers dialogue over SDH or closed captions when possible. Original styled tracks remain in the MKV. The added translation uses SRT formatting.
+
+For missing or incorrect tags, enter the **Matroska track number** under **Engine options → Override track number**, then select the actual source language. Use the number shown in the row tooltip. The override applies to every file, so group files with matching track layouts together. Clear the number to restore automatic detection. Image subtitles such as PGS and VobSub need OCR first.
+
+## Results and verification
+
+![Results after processing six sample files, with four completed and two skipped for different reasons](docs/screenshots/mkv-queue/queue-results.png)
+
+*The sample run translated four MKVs. The fourth file had no matching English dialogue track. The fifth already had a Croatian subtitle track. Both were skipped.*
+
+Select a file and click **Open output folder**. Each source directory gets its own destination named after the target language. For example, translating the first sample to Croatian produces the following layout.
+
+```text
+Field Notes/
+├── 01 - The Station.mkv
+└── Croatian/
+    ├── 01 - The Station.mkv
+    └── Subtitles/
+        └── 01 - The Station.hr.srt
 ```
 
-#### Native builds (`.tar.gz`)
+The new MKV contains a selectable **Hrvatski** track. For German, the folder is `German`, the track is **Deutsch** and the SRT ends in `.de.srt`.
 
-Requires mpv and ffmpeg (ffmpeg is normally already installed) to enable video functionality.
+Before publishing an MKV, the queue checks the original tracks’ order, codecs, language, names and default/forced flags. It then verifies the added track’s metadata, cue count, timestamps and text. With FFmpeg enabled, it also compares SHA-256 digests of the original stream data before and after remuxing. The container itself changes when a track is added. These checks cover file integrity. Translation quality still needs human review.
 
-##### Debian/Ubuntu
-```bash
-sudo apt update && sudo apt install -y mpv libmpv-dev ffmpeg
+### Pause, skip and recover
+
+| What you see | What to do |
+| --- | --- |
+| **Paused** | Leave **Resume from checkpoints** on and select **Start queue** again. After reopening the app, add the same folders and restore the same language pair, model, options and instructions. |
+| **Source missing** | Inspect the language column and track details. Choose a different source or group files with matching tracks. |
+| **Skipped · target track exists** | The input already contains a subtitle track tagged with the target language. No new track is added. |
+| **Skipped · output exists** | The destination MKV or SRT-only output already exists. Move it elsewhere if you intend to regenerate it. |
+| **A different SRT exists** | Move the existing sidecar somewhere safe before retrying. The queue protects manual edits. |
+| **Failed** | Hover over the row to read the error. Check disk space, tool locations and provider settings. Correct the problem and start again. |
+
+Checkpoints store completed translations in `Subtitles/*.progress.json` until a file succeeds. They are keyed to the source file, selected track, cue contents and translation configuration. Turning off resume ignores a previous checkpoint. A failed remux can leave a completed SRT beside the checkpoint.
+
+**Privacy**
+
+Local Qwen sends requests to Ollama on this computer. Remote engines receive subtitle text and any context or prompts supplied to them, and may bill for requests. Keep settings, SRTs and checkpoint files private. The screenshots use generated demonstration files.
+
+## Build and test
+
+Use the .NET 10 SDK from the repository root.
+
+```sh
+dotnet build src/ui/UI.csproj -c Release
+dotnet run --project src/ui/UI.csproj -c Release
+dotnet test tests/UI/UITests.csproj -c Release --filter "FullyQualifiedName~MkvFolder|FullyQualifiedName~AutoTranslate"
 ```
 
-##### Arch
-```bash
-sudo pacman -S mpv ffmpeg
-```
+The published package targets Windows x64. The queue uses the cross-platform Avalonia desktop UI. Other platforms have not been validated for this release.
 
-##### Fedora
-```bash
-sudo dnf install mpv-libs ffmpeg-free
-```
-(or `ffmpeg` from [RPM Fusion](https://rpmfusion.org/))
+| Implementation | Responsibility |
+| --- | --- |
+| [Queue window](src/ui/Features/Translate/MkvFolderWindow.cs) | Folder selection, language counts, settings, per-file status and pause controls |
+| [Translation integration](src/ui/Features/Translate/AutoTranslateViewModel.Folders.cs) | Engine selection, validation, dictionary and shared translation loop |
+| [MKV job](src/ui/Features/Translate/MkvFolderJob.cs) | Scanning, track choice, extraction, checkpoints, output and verification |
+| [Matroska reader](src/libse/ContainerFormats/Matroska/MatroskaFile.cs) | IETF language metadata |
+| [Advanced translation client](src/libuilogic/Translate/LlamaCppAdvanced/LlamaCppAdvancedClient.cs) | Native Ollama requests, streaming replies and structured output |
+| [Regression tests](tests/UI/Features/Translate/MkvFolderTests.cs) | Language mapping, dropdowns, track selection, resume, overwrite protection and FFmpeg formats |
 
-##### openSUSE
-```bash
-sudo zypper install mpv ffmpeg
-```
+## Credits and license
 
-> ⚙️ Note: The provided builds are self-contained and do not require a separate .NET installation.
+Based on [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit) by Nikolaj Olsson and contributors. The [MIT license](LICENSE) is preserved. Third-party components retain their own licenses.
 
----
-
-## 🔒 Privacy
-
-**Subtitle Edit** is an offline, open-source application.  
-It does **not** collect, store, transmit, or analyze the content of your subtitle files, media files, or any associated metadata — not for analytics, not for model training, and not for any other secondary purpose, now or in the future.
-
-All core features, including editing, converting, video playback, and **local auto-backup**, run entirely on your device.
-
-If you choose to use optional third-party online services within Subtitle Edit (such as translation, speech-to-text, text-to-speech, OCR, or dictionary/lookups), only the minimal data required to perform that specific request is sent directly to the selected provider. Any such data transfer is governed by the provider’s own privacy policy, and Subtitle Edit does not retain or forward this data in any way.
-
-Subtitle Edit aims to give you full control over your files — your data stays yours.
-
----
-
-## ❤️ Support the Project
-If you’d like to support the continued development of Subtitle Edit, please consider donating:
-
-- [GitHub Sponsors](https://github.com/sponsors/niksedk)
-- [Donate via PayPal](https://www.paypal.com/donate/?hosted_button_id=4XEHVLANCQBCU)
-
----
+[Upstream documentation and FAQ](https://subtitleedit.github.io/subtitleedit/) · [Support the original project](https://github.com/sponsors/niksedk)
