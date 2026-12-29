@@ -1,6 +1,7 @@
 using Nikse.SubtitleEdit.Features.Translate.LlamaCppAdvanced;
 using Nikse.SubtitleEdit.Logic.Config;
 using Nikse.SubtitleEdit.Logic.Media;
+using Nikse.SubtitleEdit.UiLogic.AutoTranslate;
 using Nikse.SubtitleEdit.UiLogic.Translate;
 using Nikse.SubtitleEdit.UiLogic.Translate.LlamaCppAdvanced;
 using System;
@@ -19,22 +20,24 @@ public partial class AutoTranslateViewModel
 
     internal void PauseFolderQueue() => _cancellationTokenSource.Cancel();
 
-    private bool _localQwen;
-
-    internal void UseLocalQwen(bool croatian = false)
+    internal void SelectFolderEngine(IAutoTranslator engine, bool localQwen)
     {
-        var source = SelectedSourceLanguage;
         var target = SelectedTargetLanguage;
-        var engine = AutoTranslators.OfType<OllamaAdvancedTranslate>().First();
+        if (engine is OllamaAdvancedTranslate ollama)
+        {
+            ollama.LocalQueuePreset = localQwen;
+        }
         SetAutoTranslatorEngine(engine);
         UpdateSourceLanguages(engine);
         UpdateTargetLanguages(engine);
-        SelectedSourceLanguage = croatian ? FindLanguage(SourceLanguages, "en") : FindSameLanguage(source, SourceLanguages) ?? SelectedSourceLanguage;
-        SelectedTargetLanguage = croatian ? FindLanguage(TargetLanguages, "hr") : FindSameLanguage(target, TargetLanguages) ?? SelectedTargetLanguage;
-        ApiUrlText = OllamaAdvancedTranslate.DefaultUrl;
-        ApiKeyText = string.Empty;
-        ModelText = "qwen3.5:latest";
-        _localQwen = true;
+        SelectedTargetLanguage = FindSameLanguage(target, TargetLanguages) ?? SelectedTargetLanguage;
+        if (localQwen)
+        {
+            ApiUrlText = OllamaAdvancedTranslate.DefaultUrl;
+            ApiKeyText = string.Empty;
+            ApiUrlIsVisible = ApiKeyIsVisible = false;
+            ModelText = "qwen3.5:latest";
+        }
     }
 
     internal async Task<bool> RunFoldersAsync(int track, bool mux, bool checksums, bool resume, string instructions,
@@ -64,11 +67,9 @@ public partial class AutoTranslateViewModel
         var advanced = translator as AdvancedTranslatorBase;
         var ollama = translator as OllamaAdvancedTranslate;
         var settings = Se.Settings.AutoTranslate;
-        var savedOllama = (settings.OllamaAdvancedUrl, settings.OllamaAdvancedApiKey, settings.OllamaAdvancedModel);
-        if (ollama != null)
+        if (ollama?.LocalQueuePreset == true)
         {
-            ollama.LocalQueuePreset = _localQwen && ApiUrlText == OllamaAdvancedTranslate.DefaultUrl &&
-                ModelText == "qwen3.5:latest" && string.IsNullOrEmpty(ApiKeyText);
+            ollama.LocalModel = string.IsNullOrWhiteSpace(ModelText) ? "qwen3.5:latest" : ModelText.Trim();
         }
         if (advanced != null)
         {
@@ -112,11 +113,6 @@ public partial class AutoTranslateViewModel
         }
         finally
         {
-            if (ollama?.LocalQueuePreset == true)
-            {
-                (settings.OllamaAdvancedUrl, settings.OllamaAdvancedApiKey, settings.OllamaAdvancedModel) = savedOllama;
-                ollama.LocalQueuePreset = false;
-            }
             if (advanced != null)
             {
                 advanced.AdditionalInstructions = string.Empty;

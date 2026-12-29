@@ -57,37 +57,94 @@ public class MkvFolderTests : TestWithFreshSettings
     }
 
     [AvaloniaFact]
-    public void PresetIsOptionalAndLanguagesRemainEditable()
+    public async Task QueueUsesOneEnginePickerAndListsOnlyDetectedSources()
     {
         var vm = new AutoTranslateViewModel(new WindowService(new NullServiceProvider()), new FolderHelper());
         vm.Initialize(new Subtitle());
         var window = new MkvFolderWindow(vm);
+        var folder = Directory.CreateTempSubdirectory();
         window.Show();
         try
         {
             window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
-            var preset = window.GetVisualDescendants().OfType<Button>().Single(b => b.Content?.ToString()?.Contains("English → Croatian") == true);
-            preset.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            Dispatcher.UIThread.RunJobs();
+            ComboBox Picker(string name) => window.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == name);
+            var engine = Picker("QueueEngine");
+            var source = Picker("SourceLanguage");
+            var target = Picker("TargetLanguage");
+            Assert.False(source.IsEnabled);
+            Assert.Equal("Local Qwen", engine.SelectedItem?.ToString());
+            Assert.Equal(vm.AutoTranslators.Count + 1, engine.ItemCount);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Content?.ToString()?.Contains("Qwen") == true);
             Assert.IsType<OllamaAdvancedTranslate>(vm.SelectedAutoTranslator);
             Assert.Equal(OllamaAdvancedTranslate.DefaultUrl, vm.ApiUrlText);
             Assert.Equal("qwen3.5:latest", vm.ModelText);
+            Assert.All(ChatGptTranslate.ListLanguages(), pair => Assert.NotNull(MkvFolderJob.Language(pair)));
+
+            // Replace the existing fixed-size "und" language element in two fixture copies.
+            var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Files", "sample_MKV_SRT.mkv"));
+            var index = bytes.AsSpan().IndexOf(Convert.FromHexString("22B59C83756E64"));
+            Assert.True(index >= 0);
+            foreach (var tag in new[] { "eng", "fre", "und" })
+            {
+                System.Text.Encoding.ASCII.GetBytes(tag).CopyTo(bytes, index + 4);
+                File.WriteAllBytes(Path.Combine(folder.FullName, tag + ".mkv"), bytes);
+            }
+            await window.ScanFolderAsync(folder.FullName, false);
+            await window.ScanFolderAsync(folder.FullName, false);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(source.IsEnabled);
+            Assert.Equal(["English · 1/3 files", "French · 1/3 files"], source.Items.Cast<object>().Select(x => x.ToString()!).ToArray());
+            Assert.True(target.ItemCount > source.ItemCount);
             Assert.Equal("en", MkvFolderJob.Language(vm.SelectedSourceLanguage));
+            var rows = window.GetVisualDescendants().OfType<ListBoxItem>().ToList();
+            foreach (var label in new[] { "English", "French", "Untagged" })
+            {
+                Assert.Contains(rows, item => item.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text == label));
+            }
+
+            source.SelectedIndex = 1;
+            target.SelectedItem = AutoTranslateViewModel.FindLanguage(vm.TargetLanguages, "hr");
+            Assert.Equal("fr", MkvFolderJob.Language(vm.SelectedSourceLanguage));
             Assert.Equal("hr", MkvFolderJob.Language(vm.SelectedTargetLanguage));
             var prompt = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Text?.Contains("ijekavicom") == true);
-            vm.SelectedSourceLanguage = AutoTranslateViewModel.FindLanguage(vm.SourceLanguages, "ja");
-            vm.SelectedTargetLanguage = AutoTranslateViewModel.FindLanguage(vm.TargetLanguages, "de");
-            vm.UseLocalQwen();
-            Assert.Equal("ja", MkvFolderJob.Language(vm.SelectedSourceLanguage));
-            Assert.Equal("de", MkvFolderJob.Language(vm.SelectedTargetLanguage));
+            target.SelectedItem = AutoTranslateViewModel.FindLanguage(vm.TargetLanguages, "de");
             Assert.True(string.IsNullOrEmpty(prompt.Text));
-            Assert.All(ChatGptTranslate.ListLanguages(), pair => Assert.NotNull(MkvFolderJob.Language(pair)));
+            engine.SelectedIndex = vm.AutoTranslators.IndexOf(vm.AutoTranslators.OfType<OllamaAdvancedTranslate>().First()) + 1;
+            Assert.True(vm.ApiUrlIsVisible);
+            engine.SelectedIndex = 0;
+            Assert.False(vm.ApiUrlIsVisible);
+            Assert.Equal("fr", MkvFolderJob.Language(vm.SelectedSourceLanguage));
+            Assert.Equal("de", MkvFolderJob.Language(vm.SelectedTargetLanguage));
+            var list = window.GetVisualDescendants().OfType<ListBox>().Single(b => b.ItemCount == 3);
+            list.SelectedIndex = 0;
+            window.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Remove")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal("French · 1/2 files", Assert.Single(source.Items)?.ToString());
+            window.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Clear")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.False(source.IsEnabled);
+            Assert.Empty(source.Items);
         }
         finally
         {
             window.Close();
+            folder.Delete(true);
         }
+    }
+
+    [Fact]
+    public void FileLanguagesIncludeImageAndUntaggedTracksButOnlySelectDialogue()
+    {
+        var inventory = new MkvInventory("episode.mkv",
+        [
+            new(3, "en", "Text", "Dialogue"), new(4, "en", "Text", "SDH"),
+            new(5, "fr", "image", ""), new(6, null, "Text", ""), new(7, "de", "forced", "")
+        ]);
+        Assert.Equal("English, French (image), German (forced), Untagged", inventory.Languages);
+        Assert.Contains("SDH", inventory.Details);
+        Assert.Equal(["en"], inventory.Tracks.Where(t => t.CanSelect).Select(t => t.Tag).Distinct());
     }
 
     [Theory]

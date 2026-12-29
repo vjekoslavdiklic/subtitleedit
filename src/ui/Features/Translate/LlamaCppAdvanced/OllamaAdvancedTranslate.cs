@@ -30,6 +30,7 @@ public class OllamaAdvancedTranslate : AdvancedTranslatorBase
     public const string DefaultUrl = "http://localhost:11434/v1/chat/completions";
 
     internal bool LocalQueuePreset { get; set; }
+    internal string LocalModel { get; set; } = "qwen3.5:latest";
     protected override bool UseNativeOllama => LocalQueuePreset;
 
     protected override string GetApiUrl()
@@ -43,12 +44,16 @@ public class OllamaAdvancedTranslate : AdvancedTranslatorBase
 
     protected override string? GetModel()
     {
+        if (LocalQueuePreset)
+        {
+            return LocalModel;
+        }
         var model = Se.Settings.AutoTranslate.OllamaAdvancedModel;
         return string.IsNullOrWhiteSpace(model) ? null : model.Trim();
     }
 
     protected override string? GetApiKey()
     {
-        return Se.Settings.AutoTranslate.OllamaAdvancedApiKey;
+        return LocalQueuePreset ? null : Se.Settings.AutoTranslate.OllamaAdvancedApiKey;
     }
 }

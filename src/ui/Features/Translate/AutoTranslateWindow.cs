@@ -163,7 +163,7 @@ public class AutoTranslateWindow : Window
     /// Engine (with its update button), source language, swap, target language, and the
     /// translate settings on the right.
     /// </summary>
-    internal static Border BuildToolbar(AutoTranslateViewModel vm)
+    private static Border BuildToolbar(AutoTranslateViewModel vm)
     {
         var engineLabel = EditorChrome.MakeDimLabel(Se.Language.General.Engine, new Thickness(4, 0, 0, 0));
 

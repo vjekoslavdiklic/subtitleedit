@@ -492,7 +492,7 @@ public partial class AutoTranslateViewModel : ObservableObject
             Se.Settings.AutoTranslate.OllamaModel = apiModel.Trim();
         }
 
-        if (engineType == typeof(OllamaAdvancedTranslate))
+        if (translator is OllamaAdvancedTranslate { LocalQueuePreset: false })
         {
             Se.Settings.AutoTranslate.OllamaAdvancedUrl = apiUrl.Trim();
             Se.Settings.AutoTranslate.OllamaAdvancedApiKey = apiKey.Trim();

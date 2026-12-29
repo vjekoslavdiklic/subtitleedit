@@ -1,6 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Interactivity;
+using Nikse.SubtitleEdit.Features.Translate.LlamaCppAdvanced;
+using Nikse.SubtitleEdit.UiLogic.AutoTranslate;
+using Nikse.SubtitleEdit.UiLogic.Translate;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -24,7 +28,14 @@ public sealed class MkvFolderWindow : Window
         "Sačuvaj osobna imena, oznake govornika i oblikovanje. Bez dodatnih objašnjenja.";
 
     private readonly AutoTranslateViewModel _vm;
-    private readonly StackPanel _settings = new();
+    private readonly StackPanel _settings = new() { Margin = new Thickness(16, 12), Spacing = 12 };
+    private readonly ComboBox _engine = new() { Name = "QueueEngine" };
+    private readonly ComboBox _source = new() { Name = "SourceLanguage", IsEnabled = false };
+    private readonly ComboBox _target;
+    private readonly Button _options = UiUtil.MakeButton("Engine options  ▾");
+    private readonly StackPanel _details = new() { IsVisible = false, Spacing = 8 };
+    private bool _initialized;
+    private const string Columns = "4*,4*,2.5*,1.5*";
     private readonly ListBox _list = new();
     private readonly TextBox _instructions = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 66,
         PlaceholderText = "Additional instructions for this queue (optional)" };
@@ -36,7 +47,7 @@ public sealed class MkvFolderWindow : Window
     private readonly Button _start = UiUtil.MakeButton("Start queue");
     private readonly Button _pause = UiUtil.MakeButton("Pause");
     private readonly TextBlock _summary = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxLines = 3 };
-    private readonly TextBlock _output = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _output = new() { VerticalAlignment = VerticalAlignment.Center, Foreground = EditorChrome.DimTextBrush };
     private bool _busy;
     private string? _lastFolder;
     private readonly Dictionary<string, string> _prompts = new();
@@ -55,23 +66,31 @@ public sealed class MkvFolderWindow : Window
         vm.Window = this;
         _vm = vm;
 
-        _settings.Children.Add(AutoTranslateWindow.BuildToolbar(vm));
-        _settings.Children.Add(AutoTranslateWindow.BuildEngineSettingsStrip(vm));
-        _settings.Children.Add(AutoTranslateWindow.BuildDictionaryToolbar(vm));
+        _target = UiUtil.MakeComboBox(vm.TargetLanguages, vm, nameof(vm.SelectedTargetLanguage));
+        _target.Name = "TargetLanguage";
+        _target.PlaceholderText = "Choose a language";
+        _engine.SelectionChanged += (_, _) => ChangeEngine();
+        _source.SelectionChanged += (_, _) => SelectSource();
+        _track.TextChanged += (_, _) => RefreshSources();
 
-        var local = UiUtil.MakeButton("Local Qwen 3.5");
-        local.Click += (_, _) => vm.UseLocalQwen();
-        ToolTip.SetTip(local, "Use local Ollama with a 4096-token context and thinking off. Keep the current languages when supported.");
-        var qwen = UiUtil.MakeButton("Qwen  ·  English → Croatian");
-        qwen.Click += (_, _) =>
-        {
-            vm.UseLocalQwen(croatian: true);
-            _instructions.Text = Croatian;
-        };
-        ToolTip.SetTip(qwen, "Use Ollama advanced on localhost with qwen3.5:latest and standard Croatian instructions.");
-        var preset = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 16 };
-        preset.Add(Row(local, qwen), 0, 0);
-        preset.Add(_output, 0, 1);
+        var choices = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,Auto"), ColumnSpacing = 16 };
+        choices.Add(Field("Engine", _engine), 0, 0);
+        choices.Add(Field("Source language", _source), 0, 1);
+        choices.Add(Field("Target language", _target), 0, 2);
+        _options.VerticalAlignment = VerticalAlignment.Bottom;
+        _options.Click += (_, _) => ShowOptions(!_details.IsVisible);
+        choices.Add(_options, 0, 3);
+
+        var update = UiUtil.MakeButton(Se.Language.General.Update, vm.UpdateEngineCommand);
+        update.Bind(IsVisibleProperty, new Binding(nameof(vm.EngineUpdateButtonIsVisible)));
+        var preferences = UiUtil.MakeButton("Translation settings…", vm.OpenSettingsCommand);
+        var trackLabel = new TextBlock { Text = "Override track number", VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(_track, "For missing or incorrect tags, enter the Matroska track number, then choose its language above. Clear for automatic selection.");
+        _details.Children.Add(AutoTranslateWindow.BuildEngineSettingsStrip(vm));
+        _details.Children.Add(AutoTranslateWindow.BuildDictionaryToolbar(vm));
+        _details.Children.Add(Row(preferences, update, trackLabel, _track));
+        _details.Children.Add(_instructions);
+        _instructions.WithAccessibleName("Extra translation instructions");
 
         var add = UiUtil.MakeButton(Se.Language.Tools.BatchConvert.AddFolderDotDotDot);
         add.Click += async (_, _) => await AddFolderAsync();
@@ -81,24 +100,17 @@ public sealed class MkvFolderWindow : Window
             if (_list.SelectedItem is Entry item)
             {
                 _list.Items.Remove(item);
-                UpdateCount();
+                RefreshSources();
             }
         };
         var clear = UiUtil.MakeButton("Clear");
-        clear.Click += (_, _) => { _list.Items.Clear(); UpdateCount(); };
+        clear.Click += (_, _) => { _list.Items.Clear(); RefreshSources(); };
         _mux.IsCheckedChanged += (_, _) => _verify.IsEnabled = _mux.IsChecked == true;
-        ToolTip.SetTip(_track, "Leave blank to choose a full text track in the source language. Enter a Matroska track number to override.");
-        var options = new StackPanel
-        {
-            Margin = new Thickness(14, 8), Spacing = 8,
-            Children =
-            {
-                preset, _instructions,
-                Row(new TextBlock { Text = "Source track", VerticalAlignment = VerticalAlignment.Center }, _track, _mux, _verify, _resume),
-                Row(add, remove, clear, _recursive)
-            }
-        };
-        _settings.Children.Add(options);
+        _settings.Children.Add(Row(add, remove, clear, _recursive));
+        _settings.Children.Add(choices);
+        _settings.Children.Add(_details);
+        _settings.Children.Add(Row(_mux, _verify, _resume));
+        _settings.Children.Add(_output);
         _start.Classes.Add("primary");
         _start.Click += async (_, _) => await StartAsync();
         _pause.Click += (_, _) => Pause();
@@ -126,12 +138,21 @@ public sealed class MkvFolderWindow : Window
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(14, 10), ColumnSpacing = 12 };
         footer.Add(_summary, 0, 0);
         footer.Add(Row(open, _start, _pause, close), 0, 1);
-        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
-        grid.Add(_settings, 0, 0);
-        grid.Add(_list, 1, 0);
-        grid.Add(footer, 2, 0);
+        var headers = new Grid { ColumnDefinitions = new ColumnDefinitions(Columns), ColumnSpacing = 10, Margin = new Thickness(18, 8, 24, 8) };
+        var labels = new[] { "File", "Subtitle languages", "Status", "Progress" };
+        for (var i = 0; i < labels.Length; i++)
+        {
+            headers.Add(new TextBlock { Text = labels[i], FontWeight = FontWeight.SemiBold }, 0, i);
+        }
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto") };
+        var settingsScroll = new ScrollViewer { Content = _settings };
+        SizeChanged += (_, _) => settingsScroll.MaxHeight = Math.Max(240, Bounds.Height - 220);
+        grid.Add(settingsScroll, 0, 0);
+        grid.Add(new Border { Background = EditorChrome.PanelBrush, Child = headers }, 1, 0);
+        grid.Add(_list, 2, 0);
+        grid.Add(footer, 3, 0);
         Content = grid;
-        UpdateCount();
+        SetBusy(false);
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(vm.SelectedTargetLanguage) or nameof(vm.SelectedAutoTranslator))
@@ -151,6 +172,142 @@ public sealed class MkvFolderWindow : Window
         return row;
     }
 
+    private static StackPanel Field(string title, ComboBox box)
+    {
+        box.HorizontalAlignment = HorizontalAlignment.Stretch;
+        box.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        box.WithAccessibleName(title);
+        return new StackPanel
+        {
+            Spacing = 5, Children = { new TextBlock { Text = title, FontWeight = FontWeight.SemiBold }, box }
+        };
+    }
+
+    private void ShowOptions(bool show)
+    {
+        _details.IsVisible = show;
+        _options.Content = show ? "Hide options  ▴" : "Engine options  ▾";
+    }
+
+    private sealed record EngineChoice(IAutoTranslator Engine, bool Local = false)
+    {
+        public override string ToString() => Local ? "Local Qwen" : Engine.Name;
+    }
+
+    private sealed record SourceChoice(string Tag, TranslationPair? Language, int Count, int Total)
+    {
+        public override string ToString()
+        {
+            var label = Total == 0 ? Language!.ToString() : MkvFolderJob.LanguageName(Tag);
+            if (Language == null)
+            {
+                return label + " · unsupported by engine";
+            }
+            return Total > 1 ? $"{label} · {Count}/{Total} files" : label;
+        }
+    }
+
+    private void ChangeEngine()
+    {
+        if (_engine.SelectedItem is not EngineChoice choice)
+        {
+            return;
+        }
+
+        _vm.SelectFolderEngine(choice.Engine, choice.Local);
+        if (!_initialized && string.IsNullOrEmpty(Se.Settings.AutoTranslate.AutoTranslateLastTarget))
+        {
+            _vm.SelectedTargetLanguage = AutoTranslateViewModel.FindLanguage(_vm.TargetLanguages, "hr") ?? _vm.SelectedTargetLanguage;
+        }
+        RefreshSources();
+        UpdateTarget();
+        ShowOptions(_initialized);
+    }
+
+    private bool Manual => !string.IsNullOrWhiteSpace(_track.Text);
+
+    private void RefreshSources()
+    {
+        var entries = _list.Items.Cast<Entry>().ToList();
+        var last = (_source.SelectedItem as SourceChoice)?.Tag;
+        var choices = new List<SourceChoice>();
+        if (Manual)
+        {
+            foreach (var language in _vm.SourceLanguages)
+            {
+                if (MkvFolderJob.Language(language) is { } tag)
+                {
+                    choices.Add(new(tag, language, 0, 0));
+                }
+            }
+        }
+        else
+        {
+            // Count files, not tracks. Two English tracks in one episode count once.
+            var tags = entries.SelectMany(e => e.Info.Tracks.Where(t => t.CanSelect).Select(t => t.Tag!).Distinct())
+                .GroupBy(tag => tag).OrderByDescending(g => g.Count()).ThenBy(g => MkvFolderJob.LanguageName(g.Key));
+            foreach (var group in tags)
+            {
+                var tag = group.Key;
+                var pair = _vm.SourceLanguages.FirstOrDefault(p => MkvFolderJob.Language(p) == tag)
+                    ?? AutoTranslateViewModel.FindLanguage(_vm.SourceLanguages, tag)
+                    ?? AutoTranslateViewModel.FindLanguage(_vm.SourceLanguages, tag.Split('-')[0]);
+                choices.Add(new(tag, pair, group.Count(), entries.Count));
+            }
+        }
+
+        _source.ItemsSource = choices;
+        _source.IsEnabled = choices.Count > 0;
+        _source.PlaceholderText = entries.Count == 0 ? "Add a folder first" : "No tagged text subtitles";
+        _source.SelectedItem = choices.FirstOrDefault(c => c.Tag == last)
+            ?? (Manual ? choices.FirstOrDefault(c => c.Tag == "en") : null)
+            ?? choices.FirstOrDefault(c => c.Language != null) ?? choices.FirstOrDefault();
+        SelectSource();
+    }
+
+    private void SelectSource()
+    {
+        var source = _source.SelectedItem as SourceChoice;
+        _vm.SelectedSourceLanguage = source?.Language;
+        foreach (var entry in _list.Items.Cast<Entry>())
+        {
+            var status = entry.Info.Error ?? (Manual ? "Manual track" :
+                entry.Info.Tracks.Count == 0 ? "No subtitles" :
+                entry.Info.Tracks.All(t => t.Kind is "image" or "unsupported") ? "Requires OCR" :
+                source == null ? "Check track tags" :
+                !entry.Info.Tracks.Any(t => t.CanSelect && t.Tag == source.Tag) ? "Source missing" :
+                "Queued");
+            entry.ShowStatus(status);
+        }
+        UpdateReady();
+    }
+
+    private void UpdateReady(bool updateSummary = true)
+    {
+        if (_busy)
+        {
+            return;
+        }
+        var source = _source.SelectedItem as SourceChoice;
+        var target = MkvFolderJob.Language(_vm.SelectedTargetLanguage);
+        var same = target != null && (target == source?.Tag || target == MkvFolderJob.Language(source?.Language));
+        var invalidTrack = Manual && (!int.TryParse(_track.Text, out var track) || track <= 0);
+        _start.IsEnabled = _list.ItemCount > 0 && source?.Language != null && target != null && !same && !invalidTrack;
+        if (!updateSummary)
+        {
+            return;
+        }
+        _summary.Text = _list.ItemCount == 0 ? "Add a folder to see available subtitle languages." :
+            invalidTrack ? "Enter a positive track number or clear it for automatic selection." :
+            source == null ? "No tagged dialogue tracks. Check the languages column or override the track in Engine options." :
+            source.Language == null ? "Choose an engine that supports this source language." :
+            same ? "Choose a different target language." :
+            target == null ? "Choose a target language." :
+            Manual ? $"Using track {_track.Text} in all {_list.ItemCount} files." :
+            source.Count < source.Total ? $"{source.Count} of {source.Total} files have this source. The rest will be skipped." :
+            $"{_list.ItemCount} file(s) in queue";
+    }
+
     private void UpdateTarget()
     {
         var target = MkvFolderJob.Language(_vm.SelectedTargetLanguage);
@@ -161,25 +318,21 @@ public sealed class MkvFolderWindow : Window
                 _prompts[_promptLanguage] = _instructions.Text ?? "";
             }
             _promptLanguage = target;
-            _instructions.Text = target == null ? "" : _prompts.GetValueOrDefault(target, "");
+            _instructions.Text = target == null ? "" : _prompts.GetValueOrDefault(target, target == "hr" ? Croatian : "");
         }
         _instructions.IsVisible = _vm.SelectedAutoTranslator is AdvancedTranslatorBase;
         _output.Text = target == null ? "Choose a target language" :
             $"Output in “{MkvFolderJob.LanguageName(target)}” beside each source";
+        UpdateReady();
     }
 
     private void SetBusy(bool busy)
     {
         _busy = busy;
         _settings.IsEnabled = !busy;
-        _start.IsEnabled = !busy && _list.ItemCount > 0;
+        _start.IsEnabled = false;
+        UpdateReady(false);
         _pause.IsEnabled = false;
-    }
-
-    private void UpdateCount()
-    {
-        SetBusy(false);
-        _summary.Text = _list.ItemCount == 0 ? "Add a folder of MKV files to begin." : $"{_list.ItemCount} files in queue";
     }
 
     private async Task AddFolderAsync()
@@ -193,21 +346,7 @@ public sealed class MkvFolderWindow : Window
                 return;
             }
 
-            _lastFolder = folder;
-            var recursive = _recursive.IsChecked == true;
-            var output = MkvFolderJob.Language(_vm.SelectedTargetLanguage) is { } code ? MkvFolderJob.LanguageName(code) : "";
-            _summary.Text = "Looking for MKV files…";
-            var files = await Task.Run(() => MkvFolderJob.Enumerate(folder, recursive, output).Order(StringComparer.OrdinalIgnoreCase).ToList());
-            var seen = _list.Items.Cast<Entry>().Select(e => e.File).ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-            foreach (var file in files.Where(seen.Add))
-            {
-                _list.Items.Add(new Entry(file));
-            }
-            UpdateCount();
-            if (files.Count == 0)
-            {
-                _summary.Text = "No MKV files found in this folder.";
-            }
+            await ScanFolderAsync(folder, _recursive.IsChecked == true);
         }
         catch (Exception e)
         {
@@ -216,6 +355,26 @@ public sealed class MkvFolderWindow : Window
         finally
         {
             SetBusy(false);
+        }
+    }
+
+    internal async Task ScanFolderAsync(string folder, bool recursive)
+    {
+        _lastFolder = folder;
+        var output = MkvFolderJob.Language(_vm.SelectedTargetLanguage) is { } code ? MkvFolderJob.LanguageName(code) : "";
+        var seen = _list.Items.Cast<Entry>().Select(e => e.File).ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        _summary.Text = "Reading subtitle languages…";
+        var files = await Task.Run(() => MkvFolderJob.Enumerate(folder, recursive, output)
+            .Where(seen.Add).Order(StringComparer.OrdinalIgnoreCase).Select(MkvFolderJob.Inspect).ToList());
+        foreach (var file in files)
+        {
+            _list.Items.Add(new Entry(file));
+        }
+        SetBusy(false);
+        RefreshSources();
+        if (files.Count == 0)
+        {
+            _summary.Text = "No new MKV files found in this folder.";
         }
     }
 
@@ -232,7 +391,7 @@ public sealed class MkvFolderWindow : Window
     private async Task StartAsync()
     {
         var track = 0;
-        if (!string.IsNullOrWhiteSpace(_track.Text) && (!int.TryParse(_track.Text, out track) || track < 0))
+        if (!string.IsNullOrWhiteSpace(_track.Text) && (!int.TryParse(_track.Text, out track) || track <= 0))
         {
             _summary.Text = "Enter a track number or leave the field blank for automatic selection.";
             return;
@@ -264,6 +423,10 @@ public sealed class MkvFolderWindow : Window
 
     private async Task ProcessFilesAsync(MkvQueueSettings settings, MkvFolderJob.Translate translate, CancellationToken token)
     {
+        if (!Manual && _source.SelectedItem is SourceChoice source)
+        {
+            settings = settings with { SelectedTag = source.Tag };
+        }
         _pause.IsEnabled = true;
         var entries = _list.Items.Cast<Entry>().ToList();
         var completed = 0;
@@ -313,8 +476,15 @@ public sealed class MkvFolderWindow : Window
     protected override void OnLoaded(RoutedEventArgs e)
     {
         base.OnLoaded(e);
+        if (_initialized)
+        {
+            return;
+        }
         _vm.OnLoaded();
-        UpdateTarget();
+        var local = new EngineChoice(_vm.AutoTranslators.OfType<OllamaAdvancedTranslate>().First(), true);
+        _engine.ItemsSource = _vm.AutoTranslators.Select(t => new EngineChoice(t)).Prepend(local).ToList();
+        _engine.SelectedItem = local;
+        _initialized = true;
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -334,22 +504,27 @@ public sealed class MkvFolderWindow : Window
 
     private sealed class Entry : ListBoxItem
     {
-        internal string File { get; }
+        internal MkvInventory Info { get; }
+        internal string File => Info.File;
         internal string? Output { get; set; }
         private readonly TextBlock _status = new() { TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly ProgressBar _progress = new() { Height = 5, VerticalAlignment = VerticalAlignment.Center };
 
-        internal Entry(string file)
+        internal Entry(MkvInventory info)
         {
-            File = file;
+            Info = info;
+            var file = info.File;
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("5*,4*,2*"), ColumnSpacing = 10, Margin = new Thickness(4) };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(Columns), ColumnSpacing = 10, Margin = new Thickness(4) };
             var name = new TextBlock { Text = Path.Combine(Path.GetFileName(Path.GetDirectoryName(file)) ?? "", Path.GetFileName(file)),
                 TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, file);
             grid.Add(name, 0, 0);
-            grid.Add(_status, 0, 1);
-            grid.Add(_progress, 0, 2);
+            var languages = new TextBlock { Text = info.Languages, TextWrapping = TextWrapping.Wrap, Foreground = EditorChrome.DimTextBrush };
+            ToolTip.SetTip(languages, info.Details);
+            grid.Add(languages, 0, 1);
+            grid.Add(_status, 0, 2);
+            grid.Add(_progress, 0, 3);
             Content = grid;
             ShowStatus("Queued");
         }

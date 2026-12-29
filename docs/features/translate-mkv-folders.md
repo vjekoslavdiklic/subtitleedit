@@ -2,23 +2,21 @@
 
 Open **Translate → Translate MKV folders** in this fork. You can start with an empty editor. The queue reads embedded text subtitles and processes files one at a time. Your open subtitle and original MKV files stay in place.
 
-## Choose a translation engine
+## Add files and choose languages
 
-Use the engine, **From** and **To** selectors from [Auto-translate](auto-translate.md). Choose a specific source language so the queue can find the right track. Each engine supplies its own language list and settings. The gear opens translation settings. Engines that support advanced batch translation also offer **Advanced** and a field for extra instructions for the current target language.
+1. Select **Add folder**. Enable **Include subfolders** first if you want to scan nested folders. You can add multiple folders. The **Subtitle languages** column lists the tracks already in each MKV. Hover over the list for track numbers and names, including SDH, forced, image and untagged tracks.
+2. Select **Engine**, **Source language** and **Target language**. The source list comes from the MKV files. For example, **French · 8/10 files** means two files will be skipped. The target list comes from the selected engine. Choosing Croatian automatically fills in editable instructions for standard Croatian on advanced engines.
+3. Open **Engine options** for the selected engine’s model, connection settings, prompt and advanced controls. You can leave this section closed with the default **Local Qwen** configuration.
 
-- **Local Qwen 3.5** keeps your language pair when the model supports it. Start Ollama and install the model with `ollama pull qwen3.5:latest` before using this shortcut.
-- **Qwen · English → Croatian** also selects English and Croatian and fills in an editable standard Croatian prompt. Switching targets switches the extra instructions, too.
-- To use a different model or service, choose it in the engine toolbar and check the URL, model and credentials. A remote provider receives the subtitle text and may charge for requests.
+**Local Qwen** uses Ollama on localhost, port 11434. Start Ollama and install the default model with `ollama pull qwen3.5:latest`. The queue uses `/api/chat` with a 4096-token context and thinking off. Advanced request JSON can override these defaults with `{"options":{"num_ctx":8192},"think":false}`. Choose **Ollama advanced** for a custom server. Other [Auto-translate](auto-translate.md) engines are in the same engine list. Remote providers receive subtitle text and may charge for requests.
 
-The two local presets use Ollama on localhost, port 11434. With the preset model, default endpoint and no API key, the queue sends requests to `/api/chat` with a 4096-token context and thinking off. Advanced request JSON can override these defaults with `{"options":{"num_ctx":8192},"think":false}`. Changing the endpoint, model or key uses the regular Ollama advanced endpoint.
+The queue prefers full dialogue tracks over SDH. It excludes forced tracks, commentary and image subtitles from automatic selection. If tags are missing or incorrect, open **Engine options**, enter the Matroska track number in **Override track number** and choose its language in the source dropdown. The override applies to every file. Clear the track number to return to detected languages.
 
-## Add files and start
+## Save and start
 
-1. Choose **Include subfolders** if needed, then **Add folder**. Repeat to combine folders in one queue. Remove any files you want to exclude.
-2. Leave **Source track** blank for automatic selection. It looks for a full dialogue track, preferring regular subtitles over SDH. It ignores forced tracks, commentary and signs-only labels. For a missing or incorrect language tag, enter the Matroska track number. This overrides automatic selection for every file in the queue. Use the track number, which starts at 1 in most files, rather than the zero-based mkvmerge ID.
-3. Choose **Create MKV copies** to add the translation as a selectable, non-default UTF-8 subtitle track. This requires MKVToolNix. Leave it off to save SRT files alone. Allow enough space for a second copy of each video.
-4. **Verify streams with FFmpeg** compares SHA-256 hashes of the original stream data. Turn it off if FFmpeg is unavailable. The queue always checks original track metadata and the new track's language, title, text and cue times before publishing the MKV.
-5. Click **Start queue**. Select a row and click **Open output folder** to view the results. Hover over a truncated status for the complete message.
+1. Choose **Create MKV copies** to add the translation as a selectable, non-default UTF-8 subtitle track. This requires MKVToolNix. Leave it off to save SRT files alone. Allow enough space for a second copy of each video.
+2. **Verify streams with FFmpeg** compares SHA-256 hashes of the original stream data. Turn it off if FFmpeg is unavailable. The queue always checks original track metadata and the new track's language, title, text and cue times before publishing the MKV.
+3. Click **Start queue**. Select a row and click **Open output folder** to view the results. Hover over a truncated status for the complete message.
 
 For a file named `Episode.mkv` translated to German, the outputs beside the source are `German/Episode.mkv` and `German/Subtitles/Episode.de.srt`. For Croatian they are `Croatian/Episode.mkv` and `Croatian/Subtitles/Episode.hr.srt`. The added Croatian track is named **Hrvatski**.
 

@@ -21,13 +21,29 @@ using System.Threading.Tasks;
 namespace Nikse.SubtitleEdit.Features.Translate;
 
 internal sealed record MkvQueueSettings(string Source, string Target, string Profile, int Track,
-    string? MkvMerge, string? Ffmpeg, bool Resume)
+    string? MkvMerge, string? Ffmpeg, bool Resume, string? SelectedTag = null)
 {
     internal string Title => Target == "hr" ? "Hrvatski" : MkvFolderJob.LanguageName(Target, native: true);
     internal string Folder => MkvFolderJob.LanguageName(Target);
 }
 
 internal sealed record MkvJobProgress(string Status, int Current = 0, int Total = 0, int Track = 0);
+
+internal sealed record MkvSubtitleInfo(int Number, string? Tag, string Kind, string Name)
+{
+    internal bool CanSelect => Tag != null && Kind == "Text";
+    internal string Language => Tag == null ? "Untagged" : MkvFolderJob.LanguageName(Tag);
+    internal string Label => Kind == "Text" ? Language : $"{Language} ({Kind})";
+}
+
+internal sealed record MkvInventory(string File, List<MkvSubtitleInfo> Tracks, string? Error = null)
+{
+    internal string Languages => Error != null ? "Unreadable" : Tracks.Count == 0 ? "No subtitles" :
+        string.Join(", ", Tracks.Select(t => t.Label).Distinct().Order(StringComparer.CurrentCultureIgnoreCase));
+
+    internal string Details => Error ?? string.Join(Environment.NewLine, Tracks.Select(t =>
+        $"#{t.Number}   {t.Language}   {t.Kind}   {t.Name}".Trim()));
+}
 
 /// <summary>One input at a time. Only publish an MKV once the temporary copy has passed verification.</summary>
 internal static class MkvFolderJob
@@ -138,9 +154,43 @@ internal static class MkvFolderJob
         }
     }
 
+    private static bool IsText(MatroskaTrackInfo t) =>
+        t.IsSubtitle && t.CodecId is "S_TEXT/UTF8" or "S_TEXT/ASS" or "S_TEXT/SSA" or "S_TEXT/WEBVTT";
+
+    private static string Kind(MatroskaTrackInfo t)
+    {
+        if (!IsText(t))
+        {
+            return t.CodecId is "S_HDMV/PGS" or "S_VOBSUB" or "S_DVBSUB" ? "image" : "unsupported";
+        }
+        if (t.IsForced || Regex.IsMatch(t.Name ?? "", @"\b(forced|signs only)\b", RegexOptions.IgnoreCase))
+        {
+            return "forced";
+        }
+        return Regex.IsMatch(t.Name ?? "", @"\bcommentary\b", RegexOptions.IgnoreCase) ? "commentary" : "Text";
+    }
+
+    internal static MkvInventory Inspect(string path)
+    {
+        try
+        {
+            using var file = new MatroskaFile(path);
+            if (!file.IsValid)
+            {
+                return new(path, [], "Invalid Matroska file.");
+            }
+            return new(path, file.GetTracks().Where(t => t.IsSubtitle)
+                .Select(t => new MkvSubtitleInfo(t.TrackNumber, Tag(t), Kind(t), t.Name ?? "")).ToList());
+        }
+        catch (Exception ex)
+        {
+            return new(path, [], ex.Message);
+        }
+    }
+
     internal static bool IsSource(MatroskaTrackInfo t, MkvQueueSettings settings)
     {
-        if (!t.IsSubtitle || t.CodecId is not ("S_TEXT/UTF8" or "S_TEXT/ASS" or "S_TEXT/SSA" or "S_TEXT/WEBVTT"))
+        if (!IsText(t))
         {
             return false;
         }
@@ -151,8 +201,8 @@ internal static class MkvFolderJob
         }
 
         var tag = Tag(t);
-        return (Matches(tag, settings.Source) || tag == settings.Source.Split('-')[0]) && !t.IsForced &&
-            !Regex.IsMatch(t.Name ?? "", @"\b(forced|commentary|signs only)\b", RegexOptions.IgnoreCase);
+        return Kind(t) == "Text" && (settings.SelectedTag is { } selected ? tag == selected :
+            Matches(tag, settings.Source) || tag == settings.Source.Split('-')[0]);
     }
 
     internal static (int Track, Subtitle Subtitle)? SelectTrack(IEnumerable<(MatroskaTrackInfo Track, Subtitle Subtitle)> candidates)
